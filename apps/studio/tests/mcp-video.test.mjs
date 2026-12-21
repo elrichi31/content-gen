@@ -24,6 +24,10 @@ registerHooks({
       export const assetExtensions = { "image/png": ".png" };
       export const campaignCaptions = unused, imagesToDocument = unused;
       export const drawAiCarousel = unused, prepareAiCarousel = unused;
+      export const DEFAULT_IMAGE_FRAME = {}, alignFrame = unused, changeGroupFrames = unused, elementFrame = unused, hasSlideText = unused, withElementFrame = unused, withTextOverride = unused;
+      export const carouselAssetUrlPattern = /^$/, renderCarouselExport = unused;
+      export const LAYOUT_FIELDS = {}, LAYOUT_VARIANTS = {}, pickVariant = unused, repairSlide = unused;
+      export const bgStyles = {}, fontThemes = {}, SLIDE_ICONS = {};
       export const contentTitle = unused, downloadPublicFile = unused;
       export const getGenerationRequest = unused, listGenerationRequests = unused;
       export const enqueueGeneration = async ({ tool, args }) => { globalThis.enqueued = (globalThis.enqueued ?? 0) + 1; return { request: { id: "solicitud-1", status: "pendiente", tool, args }, duplicate: false }; };

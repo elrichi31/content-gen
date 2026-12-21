@@ -39,7 +39,7 @@ assert.match(instagram, /aria-label="Vista simulada de Instagram"/, "el preview 
 assert.match(instagram, /Instagram/);
 assert.match(instagram, /Inicio/);
 assert.match(instagram, /Betha Labs/);
-assert.match(instagram, /No necesitas publicar más/);
+assert.match(instagram.replace(/<[^>]*>/g, ""), /No necesitas publicar más/);
 assert.match(instagram, /aria-label="Imagen siguiente"/);
 assert.match(instagram, /aria-current="true"/);
 assert.doesNotMatch(instagram, /#(?:#|contenido|diseño)#/);
@@ -90,9 +90,25 @@ const exported = renderToStaticMarkup(React.createElement(CarouselExportSheet, {
 assert.equal([...exported.matchAll(/data-export-slide/g)].length, carouselFixture.slides.length);
 assert.match(exported, /aspect-ratio:9 \/ 16/);
 assert.ok(!exported.includes("data-social-preview"), "el chrome de la plataforma nunca entra en los PNG exportados");
+assert.doesNotMatch(exported, /<button/, "la edición contextual no entra en los PNG");
+const { SlideRenderer } = await import("../src/components/slide-renderer.tsx");
+const { SlideTextSelectionContext } = await import("../src/components/slides/shared.tsx");
+const selectable = renderToStaticMarkup(React.createElement(
+  SlideTextSelectionContext.Provider,
+  { value: () => {} },
+  React.createElement(SlideRenderer, { slide: carouselFixture.slides[0] }),
+));
+assert.match(selectable, /<button type="button"[^>]*aria-label="Editar No necesitas publicar más\./, "el título del lienzo se puede seleccionar con el teclado");
+assert.match(selectable.replace(/<[^>]*>/g, ""), /No necesitas publicar más/);
 const { CaptionEditor, formatCaptionHashtags } = await import("../src/components/preview/caption-editor.tsx");
 assert.equal(formatCaptionHashtags(["#uno", "dos", "##tres", ""]), "#uno #dos #tres");
 const readonly = renderToStaticMarkup(React.createElement(CaptionEditor, { caption: carouselFixture.caption, initialEditing: true }));
 assert.ok(!readonly.includes("<textarea"));
 assert.ok(!readonly.includes('title="Editar caption"'));
 console.log("Previews: vacío, imagen única, índice fuera de rango, hashtags, solo lectura y exportación sin chrome validados.");
+
+const { changeFrame } = await import("../src/lib/carousel-elements.ts");
+const frame = { x: 20, y: 30, width: 40, height: 50 };
+assert.deepEqual(changeFrame(frame, -30, 80), { ...frame, x: 0, y: 50 });
+assert.deepEqual(changeFrame(frame, 100, -100, "se"), { ...frame, width: 80, height: 2 });
+assert.deepEqual(changeFrame(frame, 100, -100, "nw"), { x: 58, y: 0, width: 2, height: 80 });

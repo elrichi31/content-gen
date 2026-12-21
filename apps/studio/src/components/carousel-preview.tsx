@@ -1,12 +1,14 @@
 "use client";
 
 import type { CarouselDocument } from "@content-gen/domain/carousel";
+import { useLayoutEffect, useRef } from "react";
 import { InstagramFrame } from "@/components/preview/instagram-frame";
 import { TikTokFrame } from "@/components/preview/tiktok-frame";
 import { colorThemes, type BgStyleId, type FontThemeId } from "@/lib/themes";
 import type { BrandSettings, Slide } from "@/lib/slide-types";
 import { SlideLookContext, SlideRenderer } from "@/components/slide-renderer";
 import { useCleanPreview } from "@/components/preview/use-clean-preview";
+import { carouselPrimary, dropCarouselExportGrain } from "@/lib/carousel-appearance";
 
 export type CarouselTheme = keyof typeof colorThemes;
 export type CarouselFont = FontThemeId;
@@ -95,20 +97,31 @@ export function CarouselFrame({
  * Todas las slides tal cual se ven en la vista previa, fuera de pantalla, para capturarlas como PNG.
  * Cada una mide 360px de ancho: los layouts van en cqw, así que al capturar a escala 3 salen a 1080px.
  */
-export function CarouselExportSheet({ document, platform, theme, font, background, accentColor, surface = "dark", decor = false, brand }: {
-  document: CarouselDocument; platform: CarouselPlatform; theme: CarouselTheme; font: CarouselFont; background: CarouselBackground;
+export type CarouselExportLook = {
+  platform: CarouselPlatform; theme: CarouselTheme; font: CarouselFont; background: CarouselBackground;
   accentColor?: string; surface?: "light" | "dark" | "brand" | "neon"; decor?: boolean; brand?: BrandSettings | null;
+};
+
+export function CarouselExportSlide({ slide, index, platform, theme, font, background, accentColor, surface = "dark", decor = false, brand, capture }: CarouselExportLook & {
+  slide: Slide; index: number; capture?: boolean;
 }) {
-  const primary = accentColor ?? colorThemes[theme].primary;
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (capture) frame.current?.querySelectorAll("[style]").forEach(dropCarouselExportGrain);
+  }, [capture, slide]);
   return (
     <SlideLookContext.Provider value={{ surface, decor }}>
-      <div aria-hidden style={{ position: "fixed", left: -10000, top: 0, pointerEvents: "none" }}>
-        {document.slides.map((slide, index) => (
-          <div key={slide.id ?? index} data-export-slide style={{ width: 360, aspectRatio: platform === "tiktok" ? "9 / 16" : "4 / 5", overflow: "hidden" }}>
-            <SlideRenderer slide={slide as Slide} index={index} brand={brand} activePrimary={primary} fontTheme={font} bgStyle={background} platform={platform} />
-          </div>
-        ))}
+      <div ref={frame} data-export-slide style={{ width: 360, aspectRatio: platform === "tiktok" ? "9 / 16" : "4 / 5", overflow: "hidden" }}>
+        <SlideRenderer slide={slide} index={index} brand={brand} activePrimary={carouselPrimary(theme, accentColor)} fontTheme={font} bgStyle={background} platform={platform} />
       </div>
     </SlideLookContext.Provider>
+  );
+}
+
+export function CarouselExportSheet({ document, ...look }: CarouselExportLook & { document: CarouselDocument }) {
+  return (
+    <div aria-hidden style={{ position: "fixed", left: -10000, top: 0, pointerEvents: "none" }}>
+      {document.slides.map((slide, index) => <CarouselExportSlide key={slide.id} slide={slide} index={index} {...look} />)}
+    </div>
   );
 }

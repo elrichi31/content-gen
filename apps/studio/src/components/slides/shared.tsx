@@ -1,6 +1,8 @@
 "use client"
 
-import { Fragment, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react"
+import { createContext, Fragment, useContext, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { frameStyle } from "@/lib/carousel-elements"
 import { ImageIcon } from "lucide-react"
 import { SLIDE_ICONS } from "./icons"
 import { EditableText, shrinkToFit } from "@/components/editable-text"
@@ -8,7 +10,7 @@ import { fitSize } from "@/components/ads/ad-style"
 import { alpha, onColor, readableOn } from "@/lib/color"
 import type { BrandSettings, Slide } from "@/lib/slide-types"
 import type { BgStyleId, FontThemeId } from "@/lib/themes"
-import { buildBgStyle, buildMeshStyle } from "@/lib/themes"
+import { buildBgStyle, buildMeshStyle, fontThemes } from "@/lib/themes"
 import { Decor } from "./decor"
 
 /*
@@ -217,6 +219,16 @@ function accentsFor(style?: CSSProperties) {
 
 type TextField = "title" | "subtitle" | "content" | "quote" | "quoteAuthor" | "ctaText" | "ctaSubtext" | "bigNumber" | "bigNumberLabel"
 
+export const SlideTextSelectionContext = createContext<((field: TextField | number, focus: boolean) => void) | null>(null)
+export const SlideImageSelectionContext = createContext<((id: string) => void) | null>(null)
+export const SlideLayerContext = createContext<HTMLElement | null>(null)
+
+function textSelection(select: ((field: TextField | number, focus: boolean) => void) | null, field: TextField | number, text: string) {
+  if (!select) return
+  return <button type="button" data-element-select={field} aria-label={`Editar ${text.replaceAll("*", "") || "texto"}`} onClick={(event) => select(field, event.detail === 0)} onDoubleClick={() => select(field, true)}
+    className="pointer-events-auto absolute inset-0 w-full touch-none cursor-move rounded-sm -outline-offset-2 hover:outline-2 hover:outline-current focus-visible:outline-2 focus-visible:outline-current" />
+}
+
 /**
  * Texto de un campo del slide: editable en el editor (con sus asteriscos a la vista), estático en la
  * vista previa. `lines` recorta el cuerpo; un titular nunca se recorta: si no cabe, se encoge.
@@ -226,30 +238,62 @@ export function Txt({ p, field, as: Tag = "p", style, lines, multiline }: { p: L
   if (typeof text !== "string" || !text) return null
   const s = lines ? { ...style, ...clamp(lines) } : style
   if (p.editable && p.onUpdateField) return <EditableText value={text} field={field} onUpdate={p.onUpdateField} style={s} multiline={multiline} />
-  if (lines) return <ShrinkText as={Tag} style={s} text={text} />
-  return <Tag style={s}><Marked text={text} accents={accentsFor(s)} /></Tag>
+  return <TextBlock as={Tag} slide={p.slide} field={field} style={s} text={text} shrink={Boolean(lines)} />
 }
 
-/**
- * Texto con tope de líneas que no se corta: si no entra, se achica la letra (hasta 60%) hasta que
- * quepa entero. El recorte con «…» queda solo como último recurso.
- */
-function ShrinkText({ as: Tag, style, text }: { as: "h1" | "h2" | "p" | "span"; style?: CSSProperties; text: string }) {
-  const ref = useRef<HTMLElement>(null)
+function TextBlock({ as: Tag, slide, field, style, text, shrink, plain }: {
+  as: "h1" | "h2" | "p" | "span"; slide: Slide; field: TextField | number; style?: CSSProperties; text: string; shrink?: boolean; plain?: boolean
+}) {
+  const select = useContext(SlideTextSelectionContext)
+  const layer = useContext(SlideLayerContext)
+  const original = useRef<HTMLElement>(null)
+  const placed = useRef<HTMLElement>(null)
+  const override = slide.textOverrides?.[String(field)]
+  const frame = override?.frame
+  const detached = Boolean(frame && layer)
+  const typography: CSSProperties = {
+    ...style,
+    ...(override?.fontSize ? { fontSize: `${override.fontSize}cqw` } : null),
+    ...(override?.fontFamily ? { fontFamily: fontThemes[override.fontFamily].family, fontStretch: "normal", fontVariationSettings: "normal" } : null),
+  }
+  const body = plain ? text : <Marked text={text} accents={accentsFor(style)} />
+  const selection = textSelection(select, field, text)
+
   useLayoutEffect(() => {
-    const el = ref.current
+    const el = original.current
     if (!el) return
-    const measure = () => shrinkToFit(el, style?.fontSize)
-    measure()
-    void document.fonts?.ready.then(measure)
+    if (shrink && (detached || !override?.fontSize)) {
+      const measure = () => shrinkToFit(el, detached ? style?.fontSize : typography.fontSize)
+      measure()
+      void document.fonts?.ready.then(measure)
+    }
+    if (placed.current) {
+      const inherited = getComputedStyle(el)
+      for (const name of ["--em-fg", "--em-bg", "--em-weight", "text-align", "color"]) {
+        placed.current.style.setProperty(name, inherited.getPropertyValue(name))
+      }
+    }
   })
-  return <Tag ref={ref as never} style={style}><Marked text={text} accents={accentsFor(style)} /></Tag>
+  return (
+    <>
+      <Tag ref={original as never} aria-hidden={detached || undefined} data-slide-element={!detached && (select || override) ? field : undefined}
+        style={detached ? { ...style, visibility: "hidden" } : override ? typography : style} className={selection && !detached ? "relative" : undefined}>
+        {body}{!detached ? selection : null}
+      </Tag>
+      {frame && layer ? createPortal(
+        <Tag ref={placed as never} data-slide-element={field}
+          style={{ ...typography, ...frameStyle(frame), display: "block", WebkitLineClamp: "unset", margin: 0, maxWidth: "none", overflow: "hidden", zIndex: 2 }}>
+          {body}{selection}
+        </Tag>, layer,
+      ) : null}
+    </>
+  )
 }
 
 /** Texto de un elemento de lista: la edición cambia solo el texto, no el emoji o el valor. */
 export function ItemText({ p, index, text, style }: { p: LayoutProps; index: number; text: string; style?: CSSProperties }) {
   if (p.editable && p.onUpdateListItem) return <EditableText value={text} field="listItems" onUpdate={(_, value) => p.onUpdateListItem?.(index, value)} style={style} />
-  return <p style={{ margin: 0, ...style }}>{text}</p>
+  return <TextBlock as="p" slide={p.slide} field={index} style={{ margin: 0, ...style }} text={text} plain />
 }
 
 /**

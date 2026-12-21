@@ -78,7 +78,7 @@ export const assetSchema = z.object({
   filename: z.string().min(1).max(255),
   mimeType: z.string().regex(/^[\w.+-]+\/[\w.+-]+$/, "mimeType inválido"),
   sizeBytes: z.number().int().positive(),
-  storageKey: z.string().regex(/^assets\/[a-f0-9]{64}\.(?:jpg|json|mp3|mp4|png|wav|webp)$/, "storageKey debe ser una ruta relativa segura"),
+  storageKey: z.string().regex(/^assets\/[a-f0-9]{64}\.(?:jpg|json|mp3|mp4|png|wav|webp|zip)$/, "storageKey debe ser una ruta relativa segura"),
   campaignId: id.nullable().default(null),
   contentItemId: id.nullable().default(null),
   createdAt: timestamp,

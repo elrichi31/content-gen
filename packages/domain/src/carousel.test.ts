@@ -7,4 +7,14 @@ const converted = convertLegacyCarousel(legacy);
 assert.deepEqual(converted.slides, legacy.slides, "las slides legacy se conservan sin pérdida");
 assert.equal(converted.preservedTopLevel, "legacy", "los campos adicionales se conservan");
 assert.equal(carouselDocumentSchema.safeParse({ ...converted, slides: [converted.slides[0], converted.slides[0]] }).success, false, "IDs duplicados deben fallar");
+const frame = { x: 10, y: 20, width: 60, height: 30 };
+const edited = {
+  ...converted.slides[0],
+  textOverrides: { title: { frame, fontSize: 15, fontFamily: "playfair" } },
+  addedImages: [{ id: "da453d69-43d5-4df6-bd86-74bdaac393cc", url: "/api/assets/example", source: "upload", frame }],
+};
+assert.deepEqual(carouselDocumentSchema.parse({ ...converted, slides: [edited] }).slides[0], edited);
+assert.equal(carouselDocumentSchema.safeParse({ ...converted, slides: [{ ...edited, textOverrides: { title: { frame: { ...frame, x: 70 } } } }] }).success, false);
+assert.equal(carouselDocumentSchema.parse({ ...converted, slides: [{ ...edited, textOverrides: { title: { frame: { ...frame, rotation: 45 } } } }] }).slides[0].textOverrides?.title.frame?.rotation, 45);
+assert.equal(carouselDocumentSchema.safeParse({ ...converted, slides: [{ ...edited, textOverrides: { title: { frame: { ...frame, rotation: 361 } } } }] }).success, false);
 console.log("CarouselDocument: fixture legacy de 10 layouts convertido sin pérdida.");

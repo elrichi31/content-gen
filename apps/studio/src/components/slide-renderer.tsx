@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext } from "react"
+import { createContext, useContext, useState } from "react"
 
 import type { Slide, BrandSettings } from "@/lib/slide-types"
 import { colorThemes, fontThemes, buildBgStyle, type FontThemeId, type BgStyleId } from "@/lib/themes"
@@ -14,7 +14,8 @@ import { SplitLayout }        from "./slides/split"
 import { ImageOverlayLayout } from "./slides/image-overlay"
 import { TimelineLayout }     from "./slides/timeline"
 import { StatGridLayout }     from "./slides/stat-grid"
-import type { LayoutProps }   from "./slides/shared"
+import { SlideImageSelectionContext, SlideLayerContext, type LayoutProps } from "./slides/shared"
+import { frameStyle } from "@/lib/carousel-elements"
 import { Arrow }              from "./ads/kit"
 
 // Re-export variant metadata so editor can import from one place
@@ -86,6 +87,9 @@ export function SlideRenderer({
   // El cierre ya muestra la marca como botón; repetirla abajo sería ruido. La firma va fuera de la
   // superficie del slide, así que lleva su propio fondo: sin él heredaba el color de la app y no se veía.
   const look = useContext(SlideLookContext)
+  const selectImage = useContext(SlideImageSelectionContext)
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null)
+  const hasPlacedText = Object.values(slide.textOverrides ?? {}).some(({ frame }) => frame)
   const tall = platform === "tiktok"
   // Ritmo: cada tercer slide toma el color de marca, para que no haya rachas largas de tinta.
   const alt = index !== undefined && index % 3 === 2
@@ -94,10 +98,19 @@ export function SlideRenderer({
 
   return (
     // containerType: los layouts miden en cqw (1% del ancho de este contenedor) y así escalan solos.
-    <div className="relative flex h-full flex-col" style={{ fontFamily, containerType: "inline-size" }}>
+    <div ref={hasPlacedText ? setLayer : undefined} className="relative flex h-full flex-col" style={{ fontFamily, containerType: "inline-size" }}>
       <div className="flex-1 min-h-0">
-        {renderLayout(slide, primary, bgStyle, bgBuilder, fontTheme, { brand, tall, alt, surface: look.surface, decor: look.decor, seed: index }, editable, onUpdateField, onUpdateListItem)}
+        <SlideLayerContext.Provider value={hasPlacedText ? layer : null}>
+          {renderLayout(slide, primary, bgStyle, bgBuilder, fontTheme, { brand, tall, alt, surface: look.surface, decor: look.decor, seed: index }, editable, onUpdateField, onUpdateListItem)}
+        </SlideLayerContext.Provider>
       </div>
+      {slide.addedImages?.map((image, imageIndex) => (
+        <div key={image.id} data-slide-element={`image:${image.id}`} style={{ ...frameStyle(image.frame), zIndex: 1 }}>
+          <img src={image.url} alt="" draggable={false} className="block size-full object-contain" />
+          {selectImage ? <button type="button" data-element-select={`image:${image.id}`} aria-label={`Seleccionar imagen ${imageIndex + 1}`} onClick={() => selectImage(image.id)}
+            className="absolute inset-0 size-full touch-none cursor-move focus-visible:outline-2 focus-visible:outline-primary" /> : null}
+        </div>
+      ))}
       {!tall && index !== undefined && total !== undefined && index < total - 1 && (
         <div aria-hidden className="pointer-events-none absolute flex items-center justify-center text-white" style={{ right: "4cqw", bottom: "3.5cqw", width: "7cqw", height: "7cqw", borderRadius: "1cqw", background: "rgba(0,0,0,0.38)" }}>
           <Arrow size="4cqw" />

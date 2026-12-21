@@ -55,8 +55,10 @@ import { assertAssetSignature, assetExtensions } from "@/lib/asset-file";
 import { campaignCaptions } from "@/lib/campaign-export";
 import { imagesToDocument } from "@/lib/carousel-automation-rules";
 import { drawAiCarousel, prepareAiCarousel } from "@/lib/carousel-pipeline";
+import { carouselAssetUrlPattern, renderCarouselExport } from "@/lib/carousel-browser-export";
+import { alignFrame, changeGroupFrames, DEFAULT_IMAGE_FRAME, elementFrame, hasSlideText, withElementFrame, withTextOverride } from "@/lib/carousel-elements";
 import { LAYOUT_FIELDS, LAYOUT_VARIANTS, pickVariant, repairSlide } from "@/lib/carousel-generation";
-import { bgStyles, fontThemes, type BgStyleId, type FontThemeId } from "@/lib/themes";
+import { bgStyles, fontThemes, type BgStyleId } from "@/lib/themes";
 import { SLIDE_ICONS } from "@/components/slides/icons";
 import { contentTitle } from "@/lib/content-title";
 import { downloadPublicFile } from "@/lib/carousel-remix";
@@ -65,7 +67,7 @@ import { enqueueGeneration, getGenerationRequest, listGenerationRequests } from 
 import { videoGenerationInputSchema } from "@/lib/video-generation";
 import { runVideoPipeline, type VideoPipelineDependencies } from "./video-pipeline";
 import { CANVAS_TEMPLATE_CATALOG, CANVAS_TEMPLATES } from "@content-gen/domain/canvas";
-import { carouselDocumentSchema } from "@content-gen/domain/carousel";
+import { carouselZod as z3, carouselAddedImageSchema, carouselDocumentSchema, carouselElementFrameSchema, carouselSlideSchema, carouselTextKeySchema, carouselTextKeys, carouselTextOverrideSchema } from "@content-gen/domain/carousel";
 import { videoDocumentSchema, WORDS_PER_SECOND } from "@content-gen/domain/video";
 
 /*
@@ -159,7 +161,7 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
 
   const saveContent = (campaignId: string, type: "carousel" | "ad" | "video" | "article", data: unknown) =>
     call(contentItems.POST, { method: "POST", body: { campaignId, type, document: { schemaVersion: 1, data } } }) as Promise<{ id: string; revision: number }>;
-  const getContent = (id: string) => call(contentItem.GET, { params: { id } }) as Promise<{ id: string; revision: number; campaignId: string; type: string; document: { data: Record<string, unknown> } }>;
+  const getContent = (id: string) => call(contentItem.GET, { params: { id } }) as Promise<{ id: string; revision: number; campaignId: string; type: string; archivedAt?: string | null; document: { data: Record<string, unknown> } }>;
 
   type Shape = Record<string, z.ZodType>;
   // `check`: validación que no gasta y corre antes de encolar, para que el agente corrija al momento.
@@ -180,6 +182,9 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
       catch (error) { return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : "La herramienta falló." }] }; }
     }) as never);
   }
+
+  // El SDK admite esquemas Zod 3 del dominio y Zod 4 del servidor.
+  const tool3 = tool as unknown as <S extends z3.ZodRawShape>(name: string, options: { description: string; input: S }, run: (args: { [K in keyof S]: z3.output<S[K]> }, log: (message: string) => void) => Promise<unknown>) => void;
 
   const id = (what: string) => z.string().min(1).describe(`ID de ${what}`);
   const campaignId = id("la campaña (ver listar_campanas)");
@@ -325,27 +330,30 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
    * Como en video: el agente escribe los slides y elige el diseño; el Studio solo valida y guarda.
    * No llama a ninguna IA, así que ni gasta ni pasa por la cola.
    */
-  const slideText = (max: number) => z.string().trim().max(max).optional();
-  const scriptSlide = z.object({
-    // Enums propios: el zod del paquete domain es otra copia y este servidor no acepta sus esquemas como entrada.
-    layout: z.enum(Object.keys(LAYOUT_FIELDS) as [string, ...string[]]),
-    layoutVariant: z.string().max(40).optional().describe("Variante del layout (ver listar_layouts_carrusel); si se omite se reparte una"),
+  // El SDK acepta Zod 3 y 4, pero cada esquema compuesto debe usar una sola versión.
+  const slideText = (max: number) => z3.string().trim().max(max).optional();
+  const assetUrl = carouselAddedImageSchema.shape.url.regex(carouselAssetUrlPattern, "Usa la URL /api/assets/{id} devuelta por subir_asset o generar_imagen.");
+  const scriptSlide = z3.object({
+    layout: carouselSlideSchema.shape.layout,
+    layoutVariant: z3.string().max(40).optional().describe("Variante del layout (ver listar_layouts_carrusel); si se omite se reparte una"),
     title: slideText(200), subtitle: slideText(300), content: slideText(600),
-    listItems: z.array(z.object({ emoji: z.string().max(12).describe("Emoji, número («01») o cifra («73%») que abre la línea"), text: z.string().trim().min(1).max(200) })).max(8).optional(),
+    listItems: z3.array(z3.object({ emoji: z3.string().max(12).describe("Emoji, número («01») o cifra («73%») que abre la línea"), text: z3.string().trim().min(1).max(200) })).max(8).optional(),
     bigNumber: slideText(20), bigNumberLabel: slideText(200), quote: slideText(400), quoteAuthor: slideText(80), ctaText: slideText(200), ctaSubtext: slideText(300),
-    imageUrl: z.string().max(2000).optional().describe("Foto para split, imageOverlay o variantes con imagen: la URL que devuelve subir_asset o generar_imagen"),
-    titleSize: z.enum(["compact", "regular", "large", "display"]).optional(),
-    icon: z.enum(["", ...Object.keys(SLIDE_ICONS)]).optional().describe("Icono arriba a la derecha del slide; \"\" quita el asterisco que la portada neon trae por defecto"),
+    imageUrl: z3.string().max(2000).optional().describe("Foto para split, imageOverlay o variantes con imagen: la URL que devuelve subir_asset o generar_imagen"),
+    titleSize: carouselSlideSchema.shape.titleSize,
+    icon: z3.enum(["", ...Object.keys(SLIDE_ICONS)]).optional().describe("Icono arriba a la derecha del slide; \"\" quita el asterisco que la portada neon trae por defecto"),
+    textOverrides: carouselSlideSchema.shape.textOverrides.describe("Ajustes por texto o índice de lista. Consulta listar_layouts_carrusel."),
+    addedImages: z3.array(carouselAddedImageSchema.partial({ id: true }).extend({ url: assetUrl })).optional().describe("Capas de imágenes añadidas. Si se omite el id, se asigna un UUID."),
   });
-  const carouselStyle = z.object({
-    surface: z.enum(["light", "dark", "brand", "neon"]).describe("Fondo base de todos los slides"),
-    decor: z.boolean().describe("Formas de adorno en los márgenes (no aplica en neon)"),
-    font: z.enum(Object.keys(fontThemes) as [FontThemeId, ...FontThemeId[]]),
-    background: z.enum(Object.keys(bgStyles) as [BgStyleId, ...BgStyleId[]]).describe("Patrón sobre el fondo oscuro"),
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).describe("#RRGGBB; si se omite, el color de la marca"),
+  const carouselStyle = z3.object({
+    surface: z3.enum(["light", "dark", "brand", "neon"]).describe("Fondo base de todos los slides"),
+    decor: z3.boolean().describe("Formas de adorno en los márgenes (no aplica en neon)"),
+    font: carouselTextOverrideSchema.shape.fontFamily.unwrap(),
+    background: z3.enum(Object.keys(bgStyles) as [BgStyleId, ...BgStyleId[]]).describe("Patrón sobre el fondo oscuro"),
+    color: z3.string().regex(/^#[0-9a-fA-F]{6}$/).describe("#RRGGBB; si se omite, el color de la marca"),
   }).partial();
   tool("listar_layouts_carrusel", {
-    description: "Guía para escribir un carrusel tú mismo: los layouts con los campos que lee cada uno y sus variantes, y las opciones de estilo. Úsala antes de crear_carrusel_desde_guion o de retocar slides con editar_contenido.",
+    description: "Guía de layouts, variantes, estilo y ajustes por elemento. Úsala antes de crear_carrusel_desde_guion o editar_elemento_carrusel.",
     input: {},
     readOnly: true,
   }, async () => ({
@@ -355,6 +363,26 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
       font: Object.keys(fontThemes), background: Object.keys(bgStyles),
     },
     iconos: Object.keys(SLIDE_ICONS),
+    elementos: {
+      frame: "{ x, y, width, height, rotation? } en porcentajes de la diapositiva; rotation en grados entre -360 y 360 (por defecto 0). x e y desde 0, width y height desde 2, x + width e y + height como máximo 100.",
+      textOverrides: {
+        claves: [...carouselTextKeys, "Índice de lista desde 0 como cadena (por ejemplo «0»)."],
+        campos: "frame opcional, fontSize entre 1 y 100 cqw (1 cqw equivale al 1 % del ancho), fontFamily opcional.",
+        fuentes: carouselTextOverrideSchema.shape.fontFamily.unwrap().options,
+      },
+      addedImages: {
+        id: "UUID. Se asigna al crear o agregar si se omite.",
+        url: "URL /api/assets/{id} devuelta por subir_asset o generar_imagen.",
+        fuentes: carouselAddedImageSchema.shape.source.options,
+        frame: "Marco de la imagen dentro de la diapositiva.",
+      },
+      grupos: "editar_elemento_carrusel permite mover_grupo (dx, dy en puntos porcentuales) y alinear (izquierda, centro, derecha, arriba, medio, abajo respecto a la diapositiva). Cada elemento debe tener un frame guardado; asigna uno primero con mover.",
+      ejemplo: {
+        textOverrides: { title: { frame: { x: 10, y: 15, width: 80, height: 25, rotation: 15 }, fontSize: 12, fontFamily: "playfair" } },
+        addedImages: [{ url: "/api/assets/123e4567-e89b-42d3-a456-426614174000", source: "upload", frame: DEFAULT_IMAGE_FRAME }],
+        grupo: { type: "alinear", elements: ["title", "image:123e4567-e89b-42d3-a456-426614174000"], alignment: "centro" },
+      },
+    },
     notas: [
       "Empieza con cover y cierra con cta; entre medias, varía layouts y variantes.",
       "Envuelve una palabra entre *asteriscos* para resaltarla.",
@@ -362,13 +390,13 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
       "En una pieza guardada el estilo vive en document.style ({ surface, decor, font, background, customColor }) y cada slide en document.slides: se cambian con editar_contenido.",
     ],
   }));
-  tool("crear_carrusel_desde_guion", {
-    description: "Guarda como borrador un carrusel editable con los slides que escribes TÚ (textos, layouts, variantes y estilo): el Studio no reescribe nada ni llama a ninguna IA, así que no gasta ni pasa por la cola. Mira antes listar_layouts_carrusel. Para retocarlo después: obtener_contenido + editar_contenido.",
+  tool3("crear_carrusel_desde_guion", {
+    description: "Guarda un carrusel editable desde tu guion con layouts, estilo, textOverrides e imágenes añadidas. Consulta listar_layouts_carrusel para ver las opciones. No llama a una IA ni pasa por la cola.",
     input: {
-      campaignId, topic: z.string().trim().min(3).max(240).describe("Nombre de la pieza en la biblioteca"),
-      slides: z.array(scriptSlide).min(1).max(20),
-      caption: z.object({ text: z.string().trim().max(2200), hashtags: z.array(z.string().trim().min(1).max(80)).max(30).default([]) }).optional(),
-      platform: z.enum(["instagram", "tiktok"]).default("instagram"),
+      campaignId: z3.string().min(1), topic: z3.string().trim().min(3).max(240).describe("Nombre de la pieza en la biblioteca"),
+      slides: z3.array(scriptSlide).min(1).max(20),
+      caption: z3.object({ text: z3.string().trim().max(2200), hashtags: z3.array(z3.string().trim().min(1).max(80)).max(30).default([]) }).optional(),
+      platform: carouselDocumentSchema.shape.platform,
       style: carouselStyle.optional(),
     },
   }, async ({ campaignId: campaign, topic, slides, caption, platform: target, style }) => {
@@ -376,7 +404,11 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
     const document = carouselDocumentSchema.parse({
       schemaVersion: 1, topic, platform: target, caption: caption ?? { text: "", hashtags: [] },
       // repairSlide: un layout sin el campo que dibuja pasa a `content` en vez de salir vacío.
-      slides: slides.map((raw, index) => { const slide = repairSlide(raw); return { ...slide, layoutVariant: slide.layoutVariant ?? pickVariant(String(slide.layout), undefined, index), id: randomUUID(), backgroundColor: "bg-card", textColor: "text-foreground", accentColor: "text-primary" }; }),
+      slides: slides.map(({ addedImages, ...raw }, index) => {
+        const slide = repairSlide(raw);
+        return { ...slide, layoutVariant: slide.layoutVariant ?? pickVariant(String(slide.layout), undefined, index), id: randomUUID(), backgroundColor: "bg-card", textColor: "text-foreground", accentColor: "text-primary",
+          ...(addedImages ? { addedImages: addedImages.map((image) => ({ ...image, id: image.id ?? randomUUID() })) } : {}) };
+      }),
       // Misma forma que guarda el editor; lo que falte lo completa con sus valores por defecto al abrir.
       ...(style ? { style: { ...look, ...(color ? { customColor: color, themeTouched: true } : {}) } } : {}),
     });
@@ -387,6 +419,103 @@ function buildStudio({ origin, scopes, queued }: { origin: string; scopes: reado
       missingPhotos: document.slides.filter((slide) => (slide.layout === "split" || slide.layout === "imageOverlay") && !slide.imageUrl).length,
     };
   });
+
+  async function getCarousel(contentItemId: string) {
+    const item = await getContent(contentItemId);
+    if (item.type !== "carousel" || item.archivedAt) throw new ToolError("La pieza no es un carrusel activo.");
+    const document = carouselDocumentSchema.safeParse(item.document.data);
+    if (!document.success) throw new ToolError("El documento guardado no es un carrusel válido.");
+    return { item, document: document.data };
+  }
+
+  const imageElement = z3.string().regex(/^image:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+  const element = z3.union([carouselTextKeySchema, imageElement]).describe("Campo de texto, índice de lista desde 0 o image:<UUID>.");
+  tool3("editar_elemento_carrusel", {
+    description: "Edita elementos del carrusel con la revisión de obtener_contenido. Mueve, redimensiona o rota; ajusta tipografía; restablece posición, fuente o todo; agrega o quita imágenes; mueve o alinea grupos. Devuelve la revisión nueva y la diapositiva.",
+    input: {
+      contentItemId: z3.string().min(1), revision: z3.number().int().nonnegative(), slideIndex: z3.number().int().nonnegative().describe("Índice desde 0."),
+      action: z3.discriminatedUnion("type", [
+        z3.object({ type: z3.literal("mover"), element, frame: carouselElementFrameSchema }),
+        carouselTextOverrideSchema.omit({ frame: true }).extend({ type: z3.literal("tipografia"), element: carouselTextKeySchema }),
+        z3.object({ type: z3.literal("restablecer"), element, property: z3.enum(["todo", "posicion", "fuente"]).default("todo") }),
+        z3.object({ type: z3.literal("agregar_imagen"), url: assetUrl, source: carouselAddedImageSchema.shape.source.default("upload"), frame: carouselElementFrameSchema.optional() }),
+        z3.object({ type: z3.literal("quitar_imagen"), id: carouselAddedImageSchema.shape.id }),
+        z3.object({ type: z3.literal("mover_grupo"), elements: z3.array(element).min(2).max(20), dx: z3.number().min(-100).max(100), dy: z3.number().min(-100).max(100) }),
+        z3.object({ type: z3.literal("alinear"), elements: z3.array(element).min(2).max(20), alignment: z3.enum(["izquierda", "centro", "derecha", "arriba", "medio", "abajo"]) }),
+      ]),
+    },
+  }, async ({ contentItemId, revision, slideIndex, action }) => {
+    const { item, document } = await getCarousel(contentItemId);
+    if (item.revision !== revision) throw new ToolError(`El contenido cambió en otra edición. La revisión actual es ${item.revision}. Vuelve a leerlo.`);
+    const slide = document.slides[slideIndex];
+    if (!slide) throw new ToolError("El índice de diapositiva está fuera de rango.");
+    const imageId = action.type === "quitar_imagen" ? action.id
+      : "element" in action && action.element.startsWith("image:") ? action.element.slice(6) : undefined;
+    if (imageId && !slide.addedImages?.some(({ id }) => id === imageId)) throw new ToolError("La imagen añadida no existe en esa diapositiva.");
+    if ("element" in action && !imageId && !hasSlideText(slide, action.element) && !(action.type === "restablecer" && slide.textOverrides?.[action.element])) {
+      throw new ToolError("El texto no existe en esa diapositiva para el layout elegido.");
+    }
+
+    let next = slide;
+    switch (action.type) {
+      case "mover":
+        next = withElementFrame(slide, action.element, action.frame);
+        break;
+      case "tipografia": {
+        const { fontSize, fontFamily } = action;
+        if (fontSize === undefined && fontFamily === undefined) throw new ToolError("Indica fontSize, fontFamily o ambos.");
+        next = withTextOverride(slide, action.element, { ...(fontSize !== undefined ? { fontSize } : {}), ...(fontFamily !== undefined ? { fontFamily } : {}) });
+        break;
+      }
+      case "restablecer":
+        if (imageId && action.property === "fuente") throw new ToolError("Una imagen no tiene fuente de texto.");
+        next = imageId ? withElementFrame(slide, action.element, DEFAULT_IMAGE_FRAME)
+          : withTextOverride(slide, action.element, action.property === "posicion" ? { frame: undefined } : action.property === "fuente" ? { fontFamily: undefined } : { frame: undefined, fontSize: undefined, fontFamily: undefined });
+        break;
+      case "agregar_imagen":
+        next = { ...slide, addedImages: [...(slide.addedImages ?? []), { id: randomUUID(), url: action.url, source: action.source, frame: action.frame ?? DEFAULT_IMAGE_FRAME }] };
+        break;
+      case "quitar_imagen":
+        next = { ...slide, addedImages: slide.addedImages?.filter(({ id }) => id !== action.id) };
+        break;
+      case "mover_grupo":
+      case "alinear": {
+        if (new Set(action.elements).size !== action.elements.length) throw new ToolError("Los elementos del grupo deben ser distintos.");
+        const frames: Record<string, NonNullable<ReturnType<typeof elementFrame>>> = {};
+        for (const element of action.elements) {
+          const image = element.startsWith("image:");
+          if (image ? !slide.addedImages?.some(({ id }) => id === element.slice(6)) : !hasSlideText(slide, element)) throw new ToolError(`El elemento ${element} no existe en esa diapositiva.`);
+          const frame = elementFrame(slide, element);
+          if (!frame) throw new ToolError(`El elemento ${element} no tiene un marco guardado; asígnalo antes con mover.`);
+          frames[element] = frame;
+        }
+        const updated = action.type === "alinear" ? Object.fromEntries(Object.entries(frames).map(([element, frame]) => [element, alignFrame(frame, action.alignment)])) : changeGroupFrames(frames, action.dx, action.dy);
+        next = Object.entries(updated).reduce((current, [element, frame]) => withElementFrame(current, element, frame), slide);
+        break;
+      }
+    }
+    const edited = carouselDocumentSchema.parse({ ...document, slides: document.slides.map((current, index) => index === slideIndex ? next : current) });
+    const saved = await call(contentItem.PATCH, { method: "PATCH", params: { id: item.id }, body: { revision, document: { schemaVersion: 1, data: edited } } }) as { revision: number };
+    return { contentItemId: item.id, revision: saved.revision, slideIndex, slide: edited.slides[slideIndex] };
+  });
+
+  tool("exportar_carrusel", {
+    description: "Renderiza un borrador guardado con el mismo diseño del editor, incluidos tipografía y elementos añadidos. Guarda el PNG de una diapositiva o el ZIP con todas y su descripción como asset de la campaña.",
+    input: {
+      contentItemId: id("el carrusel guardado"), format: z.enum(["png", "zip"]),
+      slideIndex: z.number().int().nonnegative().optional().describe("Solo PNG. Índice desde 0; por defecto, la portada."),
+    },
+  }, async ({ contentItemId, format, slideIndex }) => {
+    if (format === "zip" && slideIndex !== undefined) throw new ToolError("El ZIP incluye todas las diapositivas. Omite slideIndex.");
+    const { item, document } = await getCarousel(contentItemId);
+    const campaign = await call(campaignItem.GET, { params: { id: item.campaignId } }) as { brandKitId?: string | null };
+    const bytes = await renderCarouselExport(document, { format, slideIndex: slideIndex ?? 0, campaignId: item.campaignId, campaignBrandId: campaign.brandKitId });
+    const mimeType = format === "png" ? "image/png" : "application/zip";
+    const filename = format === "png" ? `slide-${String((slideIndex ?? 0) + 1).padStart(2, "0")}.png` : "carrusel.zip";
+    const asset = await storeAsset({ bytes, mimeType, filename, campaignId: item.campaignId, contentItemId: item.id });
+    return { id: asset.id, url: `/api/assets/${asset.id}`, mimeType, sizeBytes: bytes.length, contentItemId: item.id, revision: item.revision };
+  });
+
   tool("crear_carrusel", {
     description: "Si puedes escribir tú los slides, usa mejor crear_carrusel_desde_guion (no gasta). Genera con la IA del Studio un carrusel editable (layouts con texto) sobre un tema y lo guarda como borrador en la biblioteca. Unos $0.02, más fotos si se piden." + spendNote,
     input: {

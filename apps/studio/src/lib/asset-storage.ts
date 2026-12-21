@@ -16,7 +16,8 @@ async function validateRelations(campaignId: string | null, contentItemId: strin
 }
 
 function buildAsset(hash: string, sizeBytes: number, { mimeType, filename, campaignId = null, contentItemId = null }: AssetInput) {
-  const storageKey = `assets/${hash}.${assetExtensions[mimeType]}`; const now = new Date().toISOString();
+  const extension = mimeType === "application/zip" ? "zip" : assetExtensions[mimeType];
+  const storageKey = `assets/${hash}.${extension}`; const now = new Date().toISOString();
   const asset = assetSchema.parse({ id: randomUUID(), schemaVersion: 1, filename: basename(filename), mimeType, sizeBytes, storageKey, campaignId, contentItemId, createdAt: now });
   return { asset, now, path: resolveAssetPath(mediaRoot, storageKey) };
 }
@@ -27,7 +28,10 @@ async function insertAsset(asset: ReturnType<typeof buildAsset>, db: Database) {
 }
 
 export async function storeAsset({ bytes, mimeType, filename, campaignId = null, contentItemId = null }: AssetInput & { bytes: Buffer }) {
-  assertAssetFile(bytes, mimeType); await validateRelations(campaignId, contentItemId);
+  if (mimeType === "application/zip") {
+    if (bytes.length < 30 || bytes.readUInt32LE(0) !== 0x04034b50) throw new Error("El archivo ZIP no es válido.");
+  } else assertAssetFile(bytes, mimeType);
+  await validateRelations(campaignId, contentItemId);
   const stored = buildAsset(createHash("sha256").update(bytes).digest("hex"), bytes.length, { mimeType, filename, campaignId, contentItemId });
   return withDatabase((db) => withAssetFileLock(db, async () => {
     await mkdir(dirname(stored.path), { recursive: true }); if (!existsSync(stored.path)) await writeFile(stored.path, bytes);
@@ -74,6 +78,6 @@ export async function storeAssetStream({ stream, mimeType, filename, campaignId 
 export async function readAsset(id: string) {
   const row = await withDatabase(async (db) => await db.prepare("SELECT data_json FROM assets WHERE id = ?").get(id) as { data_json: string } | undefined);
   if (!row) return null;
-  const { storageKey, mimeType } = JSON.parse(row.data_json) as { storageKey: string; mimeType: string };
-  return { bytes: await readFile(resolveAssetPath(mediaRoot, storageKey)), mimeType };
+  const { storageKey, mimeType, campaignId } = JSON.parse(row.data_json) as { storageKey: string; mimeType: string; campaignId?: string | null };
+  return { bytes: await readFile(resolveAssetPath(mediaRoot, storageKey)), mimeType, campaignId };
 }

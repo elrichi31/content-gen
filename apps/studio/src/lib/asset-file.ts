@@ -1,7 +1,7 @@
 import { resolve, sep } from "node:path";
 
 export const assetExtensions: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "audio/mpeg": "mp3", "audio/wav": "wav", "video/mp4": "mp4" };
-const storageKeyPattern = /^assets\/[a-f0-9]{64}\.(?:jpg|json|mp3|mp4|png|wav|webp)$/;
+const storageKeyPattern = /^assets\/[a-f0-9]{64}\.(?:jpg|json|mp3|mp4|png|wav|webp|zip)$/;
 
 export function assertAssetMimeType(mimeType: string) {
   if (!assetExtensions[mimeType]) throw new Error("Tipo de archivo no permitido.");

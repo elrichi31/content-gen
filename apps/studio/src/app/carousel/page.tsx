@@ -1,57 +1,45 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Plus, Undo2, Redo2, Save, ArrowLeft, ArrowRight, Copy, Trash2, Image as ImageIcon, FileArchive, RefreshCw, Wand2, Link2, Pencil, PencilOff, Check, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Plus, Minus, Undo2, Redo2, Save, ArrowLeft, ArrowRight, Copy, Trash2, Image as ImageIcon, FileArchive, Link2, Download, Ellipsis, LayoutGrid, Type, Palette, X } from "lucide-react";
 import type { CarouselDocument } from "@content-gen/domain/carousel";
 import { AppSidebar } from "@/components/app-sidebar";
 import { WorkspacePanel } from "@/components/workspace-panel";
 import { CarouselGenerator } from "@/components/carousel-generator";
 import { BRAND_FROM_CAMPAIGN, BrandSelect, type BrandOption } from "@/components/brand-select";
 import { CarouselImagePanel } from "@/components/carousel-image-panel";
+import { CarouselCanvas } from "@/components/carousel-canvas";
 import { LayoutVariantPicker } from "@/components/editor/layout-picker";
+import { SlideLookContext, SlideRenderer } from "@/components/slide-renderer";
 import { CarouselExportSheet, CarouselFrame, carouselFixture, type CarouselBackground, type CarouselFont, type CarouselPlatform, type CarouselTheme } from "@/components/carousel-preview";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Notice, noticeError, noticeOk, type NoticeState } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
-import { ThinkingOrb } from "thinking-orbs";
-import { colorThemes } from "@/lib/themes";
+import { colorThemes, fontThemes } from "@/lib/themes";
+import { DEFAULT_IMAGE_FRAME, LIST_LAYOUTS, slideTextFields, withTextOverride } from "@/lib/carousel-elements";
+import { carouselAccent, carouselBrandSettings, carouselPrimary, DEFAULT_CAROUSEL_STYLE, dropCarouselExportGrain, type CarouselStyle } from "@/lib/carousel-appearance";
 import { SLIDE_ICONS } from "@/components/slides/icons";
 import { useRadarTopic } from "@/lib/use-radar-topic";
 import { useRequestedContentId } from "@/lib/use-requested-content-id";
-import { CAROUSEL_MODES, ModeSwitch } from "@/components/mode-switch";
 
 type Slide = typeof carouselFixture.slides[number];
+type TextOverride = NonNullable<Slide["textOverrides"]>[string];
 type Campaign = { id: string; name: string; brief: string | { topic: string; audience: string; tone: string }; brandKitId: string | null };
 type Brand = BrandOption;
 type Stored = { id: string; revision: number; campaignId: string; campaignName?: string; updatedAt?: string; document: { data: unknown } };
-const layouts = ["cover", "content", "list", "bigNumber", "quote", "split", "imageOverlay", "timeline", "statGrid", "cta"] as const;
+
 
 /** El nombre interno del layout no es el nombre del layout: la pantalla está en español. */
-const LAYOUT_LABEL: Record<(typeof layouts)[number], string> = {
+const LAYOUT_LABEL: Record<Slide["layout"], string> = {
   cover: "Portada", content: "Contenido", list: "Lista", bigNumber: "Número grande", quote: "Cita",
   split: "Dividido", imageOverlay: "Imagen de fondo", timeline: "Línea de tiempo", statGrid: "Rejilla de datos", cta: "Cierre (CTA)",
-};
-
-/**
- * Los campos que dibuja cada layout, con su nombre para quien edita. Antes eran «texto principal» y
- * «secundario» para todos, y en la portada el secundario editaba un campo que la portada no pinta.
- */
-const FIELDS: Record<string, { primary: string; primaryLabel: string; secondary?: string; secondaryLabel?: string }> = {
-  cover: { primary: "title", primaryLabel: "Título", secondary: "subtitle", secondaryLabel: "Subtítulo" },
-  content: { primary: "title", primaryLabel: "Título", secondary: "content", secondaryLabel: "Texto" },
-  list: { primary: "title", primaryLabel: "Título" },
-  bigNumber: { primary: "bigNumber", primaryLabel: "Cifra", secondary: "bigNumberLabel", secondaryLabel: "Qué significa" },
-  quote: { primary: "quote", primaryLabel: "Cita", secondary: "quoteAuthor", secondaryLabel: "Autor" },
-  split: { primary: "title", primaryLabel: "Título", secondary: "content", secondaryLabel: "Texto" },
-  imageOverlay: { primary: "title", primaryLabel: "Título", secondary: "subtitle", secondaryLabel: "Subtítulo" },
-  timeline: { primary: "title", primaryLabel: "Título" },
-  statGrid: { primary: "title", primaryLabel: "Título" },
-  cta: { primary: "ctaText", primaryLabel: "Llamado a la acción", secondary: "ctaSubtext", secondaryLabel: "Texto de apoyo" },
 };
 
 const THEME_LABEL: Record<CarouselTheme, string> = { green: "Verde", blue: "Azul", purple: "Morado", orange: "Naranja", red: "Rojo", pink: "Rosa", teal: "Turquesa", yellow: "Amarillo" };
@@ -76,7 +64,7 @@ function PanelSection({ title, aside, children }: { title: string; aside?: React
 function IconAction({ label, onClick, disabled, danger, children }: { label: string; onClick: () => void; disabled?: boolean; danger?: boolean; children: React.ReactNode }) {
   return (
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
-      className={cn("flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30 [&_svg]:h-4 [&_svg]:w-4", danger && "ml-auto hover:bg-destructive/10 hover:text-destructive")}>
+      className={cn("flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-30 [&_svg]:size-4", danger && "hover:bg-destructive/10 hover:text-destructive")}>
       {children}
     </button>
   );
@@ -91,19 +79,12 @@ function Swatch({ color, label, selected, onClick, brand }: { color: string; lab
   );
 }
 
-/** Layouts cuyo contenido real son sus elementos, no un párrafo. */
-const LIST_LAYOUTS = new Set(["list", "timeline", "statGrid"]);
-
 /**
  * Lo que se compara para saber si hay cambios sin guardar. Es exactamente lo que se persiste:
  * si entrara algo más —el tema visual, por ejemplo— la pieza aparecería sucia sin haberla tocado.
  */
-const snapshotOf = (slides: Slide[], platform: CarouselPlatform, caption: CarouselDocument["caption"], style: CarouselStyle = DEFAULT_STYLE, topic = carouselFixture.topic) =>
+const snapshotOf = (slides: Slide[], platform: CarouselPlatform, caption: CarouselDocument["caption"], style: CarouselStyle = DEFAULT_CAROUSEL_STYLE, topic = carouselFixture.topic) =>
   JSON.stringify({ slides, platform, caption, style, topic });
-
-/** El aspecto del carrusel se guarda con el documento, para que al volver a abrirlo se vea igual. */
-type CarouselStyle = { theme: CarouselTheme; themeTouched: boolean; customColor?: string; font: CarouselFont; background: CarouselBackground; surface: "light" | "dark" | "brand" | "neon"; decor: boolean };
-const DEFAULT_STYLE: CarouselStyle = { theme: "green", themeTouched: false, font: "poster", background: "aura", surface: "light", decor: true };
 
 /** Nombre con el que se reconoce un documento guardado. El identificador no es un nombre. */
 function storedLabel(item: Stored) {
@@ -118,28 +99,6 @@ function storedLabel(item: Stored) {
 }
 const NEW = "new";
 const NONE = "none";
-
-// Mismas pestañas de plataforma que `carousel-ai/app/workspace/carousel/page.tsx`.
-const PLATFORM_TABS = [
-  {
-    id: "instagram" as const,
-    label: "Instagram",
-    icon: (
-      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden>
-        <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z" />
-      </svg>
-    ),
-  },
-  {
-    id: "tiktok" as const,
-    label: "TikTok",
-    icon: (
-      <svg viewBox="0 0 48 48" className="h-4 w-4" fill="currentColor" aria-hidden>
-        <path d="M38.4 21.68V16c-3.4 0-5.98-1.2-7.8-3.58a11.6 11.6 0 01-2.2-5.02h-5.8v25.4a5.2 5.2 0 01-5.2 5.2 5.2 5.2 0 01-5.2-5.2 5.2 5.2 0 015.2-5.2c.56 0 1.1.08 1.6.24v-5.88c-.52-.06-1.06-.1-1.6-.1A11.08 11.08 0 006.32 33.74 11.08 11.08 0 0017.4 44.82a11.08 11.08 0 0011.08-11.08V21.08A17.2 17.2 0 0038.4 25v-3.32z" />
-      </svg>
-    ),
-  },
-];
 
 export default function CarouselPage() {
   const [slides, setSlides] = useState<Slide[]>(carouselFixture.slides);
@@ -164,6 +123,7 @@ export default function CarouselPage() {
   const [campaignId, setCampaignId] = useState(NONE);
   const [brandChoice, setBrandChoice] = useState(BRAND_FROM_CAMPAIGN);
   const [contentId, setContentId] = useState("");
+  const [documentInstance, setDocumentInstance] = useState(0);
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState<NoticeState>(null);
   // Contra qué se compara «sin guardar». Arranca con la pieza de ejemplo: recién abierta no hay
@@ -172,21 +132,29 @@ export default function CarouselPage() {
   const [busy, setBusy] = useState("");
   const [remixUrl, setRemixUrl] = useState("");
   const [remixCount, setRemixCount] = useState(6);
-  const [editMode, setEditMode] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [tool, setTool] = useState("templates");
+  const [textField, setTextField] = useState("");
+  const [selection, setSelection] = useState<{ slideId: string; element: string } | null>(null);
+  const [measuredFontSize, setMeasuredFontSize] = useState(8);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const [showSocialPreview, setShowSocialPreview] = useState(false);
+  const activeThumbnail = useRef<HTMLButtonElement>(null);
+  const textInput = useRef<HTMLTextAreaElement>(null);
   const current = slides[active];
+  const selectedElement = selection?.slideId === current.id ? selection.element : null;
   const document = { ...carouselFixture, topic: topic.trim() || carouselFixture.topic, slides, platform, caption };
-  const style: CarouselStyle = { theme, themeTouched, customColor, font, background, surface, decor };
+  const style: CarouselStyle = { theme, themeTouched, customColor, font, background, surface, decor, brandKitId: brandChoice === BRAND_FROM_CAMPAIGN ? undefined : brandChoice };
   const dirty = snapshotOf(slides, platform, caption, style, topic) !== savedSnapshot;
   const selectedCampaign = campaigns.find((campaign) => campaign.id === campaignId);
   // La marca elegida a mano manda; si no, la de la campaña. Es la que la IA usa y la que tiñe los slides.
-  const brandId = brandChoice !== BRAND_FROM_CAMPAIGN ? brandChoice : selectedCampaign?.brandKitId ?? undefined;
+  const brandId = style.brandKitId ?? selectedCampaign?.brandKitId ?? undefined;
   const activeBrand = brands.find((brand) => brand.id === brandId);
   const brandColor = activeBrand?.primaryColor;
   // Manda el color que se eligió a mano: personalizado, luego un preset; si no se tocó, el de la marca.
-  const accentColor = customColor ?? (brandColor && !themeTouched ? brandColor : undefined);
-  const primaryColor = accentColor ?? colorThemes[theme].primary;
-  const brandSettings = activeBrand ? { name: activeBrand.name, logoUrl: activeBrand.logoAssetId ? `/api/assets/${activeBrand.logoAssetId}` : null, colors: [activeBrand.primaryColor] } : null;
+  const accentColor = carouselAccent(style, brandColor);
+  const primaryColor = carouselPrimary(theme, accentColor);
+  const brandSettings = carouselBrandSettings(activeBrand);
 
   async function refresh() {
     const [campaignResponse, contentResponse, brandResponse] = await Promise.all([fetch("/api/campaigns"), fetch("/api/content-items?type=carousel"), fetch("/api/brand-kits")]);
@@ -199,6 +167,13 @@ export default function CarouselPage() {
   const requestedId = useRequestedContentId();
   // Llegada desde el radar: el encargo se arma con el tema y sus fuentes, no solo con el titular.
   const radar = useRadarTopic("carousel");
+  const radarTopic = radar.brief?.topic;
+  const radarContext = radar.brief?.context;
+  const campaignBrief = selectedCampaign?.brief;
+  const brief = useMemo(() => radarTopic
+    ? { topic: radarTopic, audience: "", tone: "", context: radarContext }
+    : typeof campaignBrief === "object" ? campaignBrief : undefined,
+  [radarTopic, radarContext, campaignBrief]);
   useEffect(() => {
     if (!requestedId || contentId === requestedId) return;
     const item = stored.find((entry) => entry.id === requestedId);
@@ -222,7 +197,7 @@ export default function CarouselPage() {
     if (!dirty || campaignId === NONE) return;
     const timer = setTimeout(() => void autosave.current(true), 2000);
     return () => clearTimeout(timer);
-  }, [dirty, campaignId, slides, caption, topic, platform, theme, themeTouched, customColor, font, background, surface, decor]);
+  }, [dirty, campaignId, slides, caption, topic, platform, theme, themeTouched, customColor, font, background, surface, decor, brandChoice]);
 
   // Atajos del original: Ctrl+Z deshacer, Ctrl+Y o Ctrl+Shift+Z rehacer.
   useEffect(() => {
@@ -238,16 +213,25 @@ export default function CarouselPage() {
     return () => window.removeEventListener("keydown", handler);
   });
   useEffect(() => {
-    if (!inspectorOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setInspectorOpen(false); };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [inspectorOpen]);
+    const thumbnail = activeThumbnail.current;
+    const strip = thumbnail?.parentElement;
+    if (!thumbnail || !strip) return;
+    const left = thumbnail.offsetLeft;
+    const right = left + thumbnail.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+  }, [active, slides.length, platform]);
 
   function commit(next: Slide[]) { setPast((value) => [...value.slice(-24), slides]); setSlides(next); setFuture([]); }
-  function update(field: string, value: string) { commit(slides.map((slide, index) => index === active ? { ...slide, [field]: value } : slide)); }
+  function update(field: string, value: string) {
+    if (current[field] === value) return;
+    commit(slides.map((slide, index) => index === active ? { ...slide, [field]: value } : slide));
+  }
   function duplicate() { const next = { ...current, id: crypto.randomUUID(), title: current.title ? `${current.title} (copia)` : current.title }; commit([...slides.slice(0, active + 1), next, ...slides.slice(active + 1)]); setActive(active + 1); }
-  function create() { const next = { ...current, id: crypto.randomUUID(), title: "Nueva idea", content: "Escribe una idea clara.", layout: "content" as const }; commit([...slides, next]); setActive(slides.length); }
+  function create() { const next = { ...current, id: crypto.randomUUID(), title: "Nueva idea", content: "Escribe una idea clara.", layout: "content" as const, addedImages: undefined, textOverrides: undefined }; commit([...slides, next]); setActive(slides.length); }
+  function replaceCurrent(next: Slide) {
+    if (next !== current) commit(slides.map((slide, index) => index === active ? next : slide));
+  }
   function remove() { if (slides.length < 2) return; commit(slides.filter((_, index) => index !== active)); setActive(Math.max(0, active - 1)); }
   function move(offset: number) { const target = active + offset; if (target < 0 || target >= slides.length) return; const next = [...slides]; [next[active], next[target]] = [next[target], next[active]]; commit(next); setActive(target); }
   /**
@@ -260,9 +244,41 @@ export default function CarouselPage() {
   const updateListItem = (index: number, text: string) => patchList((items) => items.map((item, position) => position === index ? { ...item, text } : item));
   const updateListEmoji = (index: number, emoji: string) => patchList((items) => items.map((item, position) => position === index ? { ...item, emoji } : item));
   const addListItem = () => patchList((items) => [...items, { emoji: String(items.length + 1).padStart(2, "0"), text: "" }]);
-  const removeListItem = (index: number) => patchList((items) => items.filter((_, position) => position !== index));
+  function removeListItem(index: number) {
+    const textOverrides = current.textOverrides && Object.fromEntries(Object.entries(current.textOverrides).flatMap(([key, value]) => {
+      const position = Number(key);
+      if (position === index) return [];
+      return [[position > index ? String(position - 1) : key, value]];
+    }));
+    replaceCurrent({ ...current, listItems: current.listItems?.filter((_, position) => position !== index), textOverrides });
+    setSelection(null);
+  }
 
-  function applyImage(url: string, source: "dalle" | "unsplash" | "upload" | "illustration") { commit(slides.map((slide, index) => index === active ? { ...slide, imageUrl: url || undefined, imageSource: url ? source : undefined } : slide)); }
+  const imageTarget = useRef({ slides, commit, activeId: current.id, documentInstance });
+  imageTarget.current = { slides, commit, activeId: current.id, documentInstance };
+  function applyImage(url: string, source: "dalle" | "unsplash" | "upload" | "illustration") {
+    const latest = imageTarget.current;
+    if (latest.documentInstance === documentInstance && latest.slides.some((slide) => slide.id === current.id)) {
+      latest.commit(latest.slides.map((slide) => slide.id === current.id ? { ...slide, imageUrl: url || undefined, imageSource: url ? source : undefined } : slide));
+    }
+  }
+  function applyAddedImage(url: string, source: "dalle" | "unsplash" | "upload" | "illustration") {
+    const latest = imageTarget.current;
+    const target = latest.slides.find((slide) => slide.id === current.id);
+    if (!target || latest.documentInstance !== documentInstance) return;
+    const id = selectedImage?.id ?? crypto.randomUUID();
+    const previous = target.addedImages ?? [];
+    const image = { id, url, source, frame: selectedImage?.frame ?? DEFAULT_IMAGE_FRAME };
+    const addedImages = !url ? previous.filter((item) => item.id !== id)
+      : selectedImage ? previous.map((item) => item.id === id ? { ...item, url, source } : item) : [...previous, image];
+    latest.commit(latest.slides.map((slide) => slide.id === target.id ? { ...slide, addedImages } : slide));
+    if (latest.activeId === target.id) setSelection(url ? { slideId: target.id, element: `image:${id}` } : null);
+  }
+
+  function deleteAddedImage(id: string) {
+    replaceCurrent({ ...current, addedImages: current.addedImages?.filter((image) => image.id !== id) });
+    setSelection(null);
+  }
   function setCaptionText(text: string) { setCaption((value) => ({ ...value, text })); }
   function setHashtags(value: string) { setCaption((current) => ({ ...current, hashtags: value.split(/[\s,]+/).map((tag) => tag.trim()).filter(Boolean).map((tag) => (tag.startsWith("#") ? tag : `#${tag}`)) })); }
   async function exportCarousel(format: "png" | "zip") {
@@ -273,9 +289,7 @@ export default function CarouselPage() {
       await window.document.fonts.ready;
       const nodes = [...window.document.querySelectorAll<HTMLElement>("[data-export-slide]")].slice(0, format === "png" ? 1 : undefined);
       const images = [];
-      // ponytail: el grano SVG (feTurbulence) del fondo Aura sale negro al capturar; se quita solo en la copia exportada.
-      const dropGrain = (el: Node) => { if (el instanceof HTMLElement && el.style.backgroundImage.includes("feTurbulence")) { el.style.backgroundImage = el.style.backgroundImage.replace(/^url\(".*?"\),\s*/, ""); el.style.backgroundSize = "100% 100%"; } };
-      for (const node of nodes) images.push(await domToPng(node, { scale: 3, onCloneEachNode: dropGrain }));
+      for (const node of nodes) images.push(await domToPng(node, { scale: 3, onCloneEachNode: dropCarouselExportGrain }));
       const response = await fetch("/api/carousels/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document, format, images }) });
       if (!response.ok) { const payload = await response.json().catch(() => null); throw new Error(payload?.error ?? "No se pudo exportar."); }
       const blob = await response.blob();
@@ -284,6 +298,7 @@ export default function CarouselPage() {
       anchor.href = url; anchor.download = `carousel.${format}`;
       window.document.body.appendChild(anchor); anchor.click(); anchor.remove();
       URL.revokeObjectURL(url);
+      setDownloadOpen(false);
       setNotice(noticeOk(format === "png" ? "Portada exportada como PNG." : "Carrusel exportado como ZIP (incluye caption.txt)."));
     } catch (error) { setNotice(noticeError(error instanceof Error ? error.message : "No se pudo exportar.")); }
     finally { setBusy(""); }
@@ -296,7 +311,8 @@ export default function CarouselPage() {
       if (!response.ok) throw new Error(payload.error ?? "No se pudo modificar la slide.");
       const next = payload.document as CarouselDocument;
       commit(next.slides); setCaption(next.caption);
-      setActive(action === "add" ? Math.max(0, next.slides.length - 2) : active);
+      setActive(action === "add" ? next.slides.findIndex((slide) => !slides.some(({ id }) => id === slide.id)) : active);
+      setOptionsOpen(false);
       setNotice(noticeOk(action === "regenerate" ? "Slide regenerada con IA." : "Slide añadida antes del cierre."));
     } catch (error) { setNotice(noticeError(error instanceof Error ? error.message : "No se pudo modificar la slide.")); }
     finally { setBusy(""); }
@@ -320,7 +336,10 @@ export default function CarouselPage() {
     const platform = data.platform ?? "instagram";
     const caption = data.caption ?? carouselFixture.caption;
     setSlides(data.slides); setPlatform(platform); setCaption(caption); setContentId(item.id); setRevision(item.revision); setCampaignId(item.campaignId); setActive(0); setPast([]); setFuture([]);
-    const loaded = { ...DEFAULT_STYLE, ...data.style };
+    setDocumentInstance((value) => value + 1);
+    setSelection(null);
+    const loaded = { ...DEFAULT_CAROUSEL_STYLE, ...data.style };
+    setBrandChoice(loaded.brandKitId ?? BRAND_FROM_CAMPAIGN);
     setTheme(loaded.theme); setThemeTouched(loaded.themeTouched); setCustomColor(loaded.customColor); setFont(loaded.font); setBackground(loaded.background); setSurface(loaded.surface); setDecor(loaded.decor);
     // Lo recién cargado es exactamente lo guardado: la pieza empieza limpia.
     const name = data.topic ?? carouselFixture.topic; setTopic(name);
@@ -331,6 +350,7 @@ export default function CarouselPage() {
     setTopic(generated.topic);
     // Reemplaza el carrusel abierto (mismo documento, se autoguarda encima). Se puede deshacer con Ctrl+Z.
     commit(generated.slides); setPlatform(generated.platform); setCaption(generated.caption); setActive(0);
+    setOptionsOpen(false);
   }
   async function save(auto = false) {
     if (campaignId === NONE) return auto ? undefined : setNotice(noticeError("Selecciona una campaña antes de guardar."));
@@ -355,282 +375,276 @@ export default function CarouselPage() {
     if (!auto) setNotice(noticeOk("Guardado en la biblioteca central."));
     if (created || !auto) await refresh();
   }
-  const fields = FIELDS[current.layout] ?? FIELDS.content;
-  const record = current as unknown as Record<string, string | undefined>;
+  const textFields = slideTextFields(current);
+  const listItems = LIST_LAYOUTS.has(current.layout) ? current.listItems ?? [] : null;
+  const itemIndex = textField && listItems?.[Number(textField)] ? Number(textField) : -1;
+  const item = listItems?.[itemIndex];
+  const selectedField = textFields.find(({ field }) => field === textField) ?? textFields[0];
+  const selectedImage = current.addedImages?.find((image) => `image:${image.id}` === selectedElement);
+  const selectedText = selectedElement && !selectedElement.startsWith("image:") ? selectedElement : null;
+  const textOverride = selectedText ? current.textOverrides?.[selectedText] : undefined;
+  const fontSize = textOverride?.fontSize ?? measuredFontSize;
+  const selectedIcon = current.icon ?? (surface === "neon" && current.layout === "cover" ? "asterisk" : "");
+  const aspect = platform === "tiktok" ? "aspect-[9/16]" : "aspect-[4/5]";
+  const slideProps = { platform, activePrimary: primaryColor, fontTheme: font, bgStyle: background, brand: brandSettings };
+  const previewProps = { document, platform, theme, font, background, accentColor, surface, decor, brand: brandSettings };
+
+  function selectElement(element: string | null) {
+    setSelection(element ? { slideId: current.id, element } : null);
+    if (!element) return;
+    if (element.startsWith("image:")) setTool("image");
+    else {
+      setTool("text");
+      setTextField(element);
+    }
+  }
+
+  function selectCanvasText(field: string, focus: boolean) {
+    selectElement(field);
+    if (focus) requestAnimationFrame(() => textInput.current?.focus());
+  }
+
+  function updateTextOverride(patch: Partial<TextOverride>) {
+    if (!selectedText) return;
+    replaceCurrent(withTextOverride(current, selectedText, patch));
+  }
+
+  function changeFontSize(size: number) {
+    const next = Math.round(Math.min(100, Math.max(1, size)) * 10) / 10;
+    if (next === fontSize) return;
+    const frame = textOverride?.frame;
+    updateTextOverride({
+      fontSize: next,
+      ...(frame && next > fontSize ? { frame: { ...frame, height: Math.min(100 - frame.y, frame.height * next / fontSize) } } : null),
+    });
+  }
 
   return (
     <div className="min-h-screen bg-background">
       <AppSidebar />
-      <div className="overflow-hidden pt-14 transition-[padding] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] md:pl-(--sidebar-w)">
-        <main className="mx-auto h-[calc(100dvh-3.5rem)] w-full max-w-[1800px] px-3 pb-3 pt-3 sm:px-4 sm:pb-4 sm:pt-4">
-          <ModeSwitch modes={CAROUSEL_MODES} current="/carousel" className="mb-3 lg:hidden" />
-          <div className="grid h-[calc(100%-2.5rem)] min-w-0 grid-cols-1 gap-3 lg:h-full lg:grid-cols-[360px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)_360px] 2xl:grid-cols-[400px_minmax(0,1fr)_400px]">
-
-            <WorkspacePanel className="hidden lg:block">
-              <div className="flex h-full flex-col overflow-y-auto p-5">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2"><p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Carrusel</p><ModeSwitch modes={CAROUSEL_MODES} current="/carousel" /></div>
-                  <h1 className="text-base font-semibold text-foreground">Una idea, diez formas.</h1>
-                  <p className="text-xs leading-relaxed text-muted-foreground">Genera con IA, edita sobre la pieza y guarda en la biblioteca central.</p>
-                </div>
-
-                <Separator className="my-5" />
-
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Documento</Label>
-                    <Select
-                      value={contentId || NEW}
-                      onValueChange={(value) => {
-                        if (value === NEW) { setContentId(""); setRevision(0); return; }
-                        const item = stored.find((entry) => entry.id === value);
-                        if (item) load(item);
-                      }}
-                    >
-                      <SelectTrigger aria-label="Documento" className="h-9"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NEW}>Nuevo (se guarda como carrusel nuevo)</SelectItem>
-                        {stored.map((item) => <SelectItem key={item.id} value={item.id}>{storedLabel(item)}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="carousel-name" className="text-[10px] uppercase tracking-wider text-muted-foreground">Nombre</Label>
-                    <Input id="carousel-name" className="h-9" value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="Cómo se llama en la biblioteca" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Campaña</Label>
-                    <Select value={campaignId} onValueChange={(value) => { setCampaignId(value); setThemeTouched(false); }}>
-                      <SelectTrigger aria-label="Campaña" className="h-9"><SelectValue placeholder="Selecciona" /></SelectTrigger>
-                      <SelectContent>
-                        {campaigns.map((campaign) => <SelectItem key={campaign.id} value={campaign.id}>{campaign.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <BrandSelect brands={brands} choice={brandChoice} active={activeBrand} onChange={(value) => { setBrandChoice(value); setThemeTouched(false); }} className="space-y-1.5" />
-                  <Button className="w-full" onClick={() => void save()}><Save className="h-4 w-4" /> Guardar</Button>
-                </div>
-
-                <Separator className="my-5" />
-
-                <CarouselGenerator
-                  campaignId={campaignId === NONE ? undefined : campaignId}
-                  brandKitId={brandId}
-                  // El tema del radar manda sobre el brief de la campaña: si se vino desde un tema
-                  // concreto, es de eso de lo que se quiere hablar.
-                  brief={radar.brief
-                    ? { topic: radar.brief.topic, audience: "", tone: "", context: radar.brief.context }
-                    : selectedCampaign && typeof selectedCampaign.brief === "object" ? selectedCampaign.brief : undefined}
-                  onGenerated={applyGenerated}
-                  onNotice={setNotice}
-                />
-
-                <Separator className="my-5" />
-
-                <div className="space-y-3">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Remix desde URL</p>
-                  <Input id="remix-url" aria-label="URL para remix" className="h-9" value={remixUrl} onChange={(event) => setRemixUrl(event.target.value)} placeholder="https://articulo-a-remixear.com" />
-                  <div className="flex items-end gap-2">
-                    <div className="w-20 space-y-1.5">
-                      <Label htmlFor="remix-slides" className="text-[10px] uppercase tracking-wider text-muted-foreground">Slides</Label>
-                      <Input id="remix-slides" className="h-9" type="number" min={3} max={20} value={remixCount} onChange={(event) => setRemixCount(Number(event.target.value))} />
-                    </div>
-                    <Button variant="outline" className="flex-1" disabled={busy === "remix" || remixUrl.trim().length < 8} onClick={() => void remix()}>
-                      <Link2 className="h-4 w-4" /> {busy === "remix" ? "Remixeando…" : "Remix"}
-                    </Button>
-                  </div>
-                </div>
-
-              </div>
-            </WorkspacePanel>
-
-            <section className="min-h-0 min-w-0 overflow-hidden rounded-xl border border-border bg-muted/30">
-              <div className="flex h-full flex-col">
-                <div className="flex items-center gap-1 border-b border-border/30 px-3 py-2">
-                  <div className="flex items-center gap-0.5">
-                    {PLATFORM_TABS.map(({ id, label, icon }) => (
-                      <button
-                        key={id}
-                        onClick={() => setPlatform(id)}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all",
-                          platform === id ? "border border-primary/40 bg-primary/15 text-foreground" : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-                        )}
-                      >
-                        {icon}
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="mx-2 h-4 w-px bg-border/40" />
-
-                  <button
-                    onClick={() => setEditMode((value) => !value)}
-                    title={editMode ? "Salir del modo edición" : "Editar texto directamente"}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all",
-                      editMode ? "border border-primary/40 bg-primary/15 text-primary" : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-                    )}
-                  >
-                    {editMode ? <PencilOff className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
-                    <span className="hidden sm:inline">{editMode ? "Salir" : "Editar"}</span>
-                  </button>
-
-                  <div className="ml-auto flex items-center gap-1">
-                    {/* Antes decía «Guardado» con que el documento existiera, aunque llevaras diez
-                        slides editadas encima. Ahora compara contra lo último que se persistió. */}
-                    <span
-                      className={cn("mr-1 hidden items-center gap-1 text-[10px] sm:flex", dirty ? "text-amber-500" : "text-muted-foreground/50")}
-                      title={campaignId === NONE ? "Elige una campaña y se guarda solo en la biblioteca." : dirty ? "Guardando en unos segundos…" : "Guardado en la biblioteca."}
-                    >
-                      {dirty
-                        ? <><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden /> {campaignId === NONE ? "Elige campaña para guardar" : "Guardando…"}</>
-                        : <><Check className="h-3 w-3 text-green-500/70" aria-hidden /> Guardado</>}
-                    </span>
-                    <button
-                      onClick={() => setInspectorOpen(true)}
-                      title="Abrir ficha del slide"
-                      aria-label="Abrir ficha del slide"
-                      className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground xl:hidden"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Ajustes</span>
-                    </button>
-                    <button
-                      onClick={undo}
-                      disabled={!past.length}
-                      title="Deshacer (Ctrl+Z)"
-                      className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-                    >
-                      <Undo2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={redo}
-                      disabled={!future.length}
-                      title="Rehacer (Ctrl+Y)"
-                      className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-                    >
-                      <Redo2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* El aviso vive junto a la pieza y no en el panel lateral: ahí abajo no lo veía
-                    nadie, y por debajo de `lg` el panel entero está oculto. */}
-                {notice ? <div className="px-3 pt-3"><Notice notice={notice} onDismiss={() => setNotice(null)} /></div> : null}
-
-                <div className="flex-1 overflow-y-auto">
-                  <div className="mx-auto flex min-h-full w-full flex-col items-center justify-start gap-3 p-4 sm:p-6 xl:p-8">
-                    <CarouselFrame document={document} activeSlide={active} onSlideChange={setActive} platform={platform} theme={theme} font={font} background={background} accentColor={accentColor} surface={surface} decor={decor} brand={brandSettings} onUpdate={editMode ? update : undefined} onUpdateListItem={editMode ? updateListItem : undefined} />
-                    <CarouselExportSheet document={document} platform={platform} theme={theme} font={font} background={background} accentColor={accentColor} surface={surface} decor={decor} brand={brandSettings} />
-                    <p className="text-xs uppercase tracking-wider text-muted-foreground">{LAYOUT_LABEL[current.layout] ?? current.layout} · slide {active + 1} de {slides.length}{editMode ? " · edición directa activa" : ""}</p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {inspectorOpen ? <button type="button" aria-label="Cerrar ficha del slide" className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] xl:hidden" onClick={() => setInspectorOpen(false)} /> : null}
-            <WorkspacePanel
-              className={cn(
-                "xl:block",
-                inspectorOpen
-                  ? "fixed inset-y-3 right-3 z-50 block w-[min(24rem,calc(100vw-1.5rem))] xl:static xl:w-auto"
-                  : "hidden",
-              )}
-            >
-              <div className="flex h-full flex-col overflow-y-auto">
-                {/* Cabecera fija: qué slide es y todo lo que se le puede hacer, en una sola fila. */}
-                <div className="sticky top-0 z-10 border-b border-border bg-background/95 px-4 pb-3 pt-4 backdrop-blur-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-foreground">Slide {active + 1} <span className="font-normal text-muted-foreground">de {slides.length} · {LAYOUT_LABEL[current.layout] ?? current.layout}</span></p>
-                    <button type="button" aria-label="Cerrar ficha del slide" className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground xl:hidden" onClick={() => setInspectorOpen(false)}><X className="h-4 w-4" /></button>
-                  </div>
-                  <div className="mt-2.5 flex items-center gap-0.5" role="toolbar" aria-label="Acciones del slide">
-                    <IconAction label="Mover antes" onClick={() => move(-1)} disabled={!active}><ArrowLeft /></IconAction>
-                    <IconAction label="Mover después" onClick={() => move(1)} disabled={active === slides.length - 1}><ArrowRight /></IconAction>
-                    <span className="mx-1 h-4 w-px bg-border" aria-hidden />
-                    <IconAction label="Duplicar" onClick={duplicate}><Copy /></IconAction>
-                    <IconAction label="Slide nueva en blanco" onClick={create}><Plus /></IconAction>
-                    <IconAction label="Añadir slide escrita con IA (antes del cierre)" onClick={() => void slideAction("add")} disabled={Boolean(busy)}>{busy === "add" ? <ThinkingOrb state="composing" size={20} aria-label="Añadiendo" /> : <Wand2 />}</IconAction>
-                    <IconAction label="Reescribir este slide con IA" onClick={() => void slideAction("regenerate")} disabled={Boolean(busy)}>{busy === "regenerate" ? <ThinkingOrb state="composing" size={20} aria-label="Reescribiendo" /> : <RefreshCw />}</IconAction>
-                    <IconAction label="Eliminar slide" onClick={remove} disabled={slides.length < 2} danger><Trash2 /></IconAction>
-                  </div>
-                </div>
-
-                <div className="space-y-6 px-4 py-5">
-                  <PanelSection title="Texto">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="slide-primary" className="text-xs text-muted-foreground">{fields.primaryLabel}</Label>
-                      <Textarea id="slide-primary" value={record[fields.primary] ?? ""} onChange={(event) => update(fields.primary, event.target.value)} rows={2} />
-                    </div>
-                    {fields.secondary ? (
+      <div className="pt-14 transition-[padding] duration-300 md:pl-(--sidebar-w)">
+        <main className="mx-auto flex w-full max-w-[1800px] flex-col gap-3 p-3 sm:p-4 lg:h-[calc(100dvh-3.5rem)]"
+          onKeyDown={(event) => { if (event.key === "Escape" && !optionsOpen && !downloadOpen) setSelection(null); }}>
+          <header className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-sm font-semibold">Editor de carrusel</h1>
+              <p className="truncate text-xs text-muted-foreground" title={topic}>
+                {topic || "Sin título"}
+                {dirty ? (campaignId === NONE ? " · Sin guardar" : " · Guardando…") : contentId ? " · Guardado" : ""}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <IconAction label="Deshacer (Ctrl+Z)" onClick={undo} disabled={!past.length}><Undo2 /></IconAction>
+              <IconAction label="Rehacer (Ctrl+Y)" onClick={redo} disabled={!future.length}><Redo2 /></IconAction>
+              <Sheet open={optionsOpen} onOpenChange={setOptionsOpen}>
+                <SheetTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Más opciones" title="Más opciones"><Ellipsis /></Button></SheetTrigger>
+                <SheetContent contentClassName="w-full sm:max-w-md" className="overflow-y-auto p-5">
+                  <SheetTitle className="pr-8">Más opciones</SheetTitle>
+                  <details open>
+                    <summary className="cursor-pointer py-2 text-sm font-medium">Documento</summary>
+                    <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <Label htmlFor="slide-secondary" className="text-xs text-muted-foreground">{fields.secondaryLabel}</Label>
-                        <Textarea id="slide-secondary" value={record[fields.secondary] ?? ""} onChange={(event) => update(fields.secondary!, event.target.value)} rows={3} />
-                      </div>
-                    ) : null}
-                    {LIST_LAYOUTS.has(current.layout) ? (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">{current.layout === "statGrid" ? "Datos (cifra + etiqueta)" : current.layout === "timeline" ? "Pasos" : "Puntos"}</Label>
-                        {(current.listItems ?? []).map((item, index) => (
-                          <div key={index} className="flex items-start gap-1.5">
-                            <Input aria-label={`Viñeta del elemento ${index + 1}`} title="Número, cifra o emoji con el que empieza la línea." className="h-9 w-14 shrink-0 px-1 text-center" value={item.emoji} onChange={(event) => updateListEmoji(index, event.target.value)} />
-                            <Textarea aria-label={`Texto del elemento ${index + 1}`} className="min-h-0 flex-1" rows={1} value={item.text} onChange={(event) => updateListItem(index, event.target.value)} />
-                            <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Eliminar elemento ${index + 1}`} onClick={() => removeListItem(index)}><Trash2 className="h-3.5 w-3.5" /></Button>
-                          </div>
-                        ))}
-                        <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={addListItem}><Plus className="h-4 w-4" /> Añadir</Button>
-                      </div>
-                    ) : null}
-                    <p className="text-xs text-muted-foreground">Envuelve una palabra en *asteriscos* para resaltarla.</p>
-                  </PanelSection>
-
-                  {/* La foto solo se ofrece donde el layout la dibuja: en el resto confundía más que ayudaba. */}
-                  {slideUsesPhoto(current) ? (
-                    <PanelSection title="Foto">
-                      <CarouselImagePanel imageUrl={current.imageUrl} campaignId={campaignId === NONE ? undefined : campaignId} suggestion={current.imagePrompt ?? current.title ?? ""} color={accentColor ?? theme} onApply={applyImage} />
-                    </PanelSection>
-                  ) : null}
-
-                  <PanelSection title="Diseño del slide">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">Layout</Label>
-                        <Select value={current.layout} onValueChange={(value) => commit(slides.map((slide, index) => index === active ? { ...slide, layout: value as Slide["layout"] } : slide))}>
-                          <SelectTrigger aria-label="Layout" className="h-9"><SelectValue /></SelectTrigger>
-                          <SelectContent>{layouts.map((layout) => <SelectItem key={layout} value={layout}>{LAYOUT_LABEL[layout]}</SelectItem>)}</SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">Título</Label>
-                        <Select value={current.titleSize ?? "regular"} onValueChange={(value) => update("titleSize", value)}>
-                          <SelectTrigger aria-label="Tamaño del título" className="h-9"><SelectValue /></SelectTrigger>
+                        <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Documento</Label>
+                        <Select
+                          value={contentId || NEW}
+                          onValueChange={(value) => {
+                            if (value === NEW) { setContentId(""); setRevision(0); setDocumentInstance((instance) => instance + 1); return; }
+                            const item = stored.find((entry) => entry.id === value);
+                            if (item) load(item);
+                          }}
+                        >
+                          <SelectTrigger aria-label="Documento" className="h-9"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="compact">Compacto</SelectItem>
-                            <SelectItem value="regular">Regular</SelectItem>
-                            <SelectItem value="large">Grande</SelectItem>
-                            <SelectItem value="display">Enorme</SelectItem>
+                            <SelectItem value={NEW}>Nuevo (se guarda como carrusel nuevo)</SelectItem>
+                            {stored.map((item) => <SelectItem key={item.id} value={item.id}>{storedLabel(item)}</SelectItem>)}
                           </SelectContent>
                         </Select>
                       </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="carousel-name" className="text-[10px] uppercase tracking-wider text-muted-foreground">Nombre</Label>
+                        <Input id="carousel-name" className="h-9" value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="Cómo se llama en la biblioteca" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Campaña</Label>
+                        <Select value={campaignId} onValueChange={(value) => { setCampaignId(value); setThemeTouched(false); }}>
+                          <SelectTrigger aria-label="Campaña" className="h-9"><SelectValue placeholder="Selecciona" /></SelectTrigger>
+                          <SelectContent>
+                            {campaigns.map((campaign) => <SelectItem key={campaign.id} value={campaign.id}>{campaign.name}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <BrandSelect brands={brands} choice={brandChoice} active={activeBrand} onChange={(value) => { setBrandChoice(value); setThemeTouched(false); }} className="space-y-1.5" />
+                      <Button variant="outline" className="w-full" onClick={() => void save()}><Save className="h-4 w-4" /> Guardar</Button>
                     </div>
-                    <LayoutVariantPicker slide={current} activePrimary={primaryColor} selectedBgStyle={background} onChange={(variant) => update("layoutVariant", variant)} />
-                    <details className="rounded-lg border border-border">
-                      <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground">Icono: <span className="text-foreground">{current.icon || (current.icon === undefined && surface === "neon" && current.layout === "cover" ? "asterisk (por defecto)" : "ninguno")}</span></summary>
-                      <div role="radiogroup" aria-label="Icono del slide" className="grid grid-cols-8 gap-1 p-2 pt-0">
-                        <button type="button" role="radio" aria-checked={current.icon === ""} aria-label="Sin icono" title="Sin icono" onClick={() => update("icon", "")}
-                          className={cn("flex aspect-square items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", current.icon === "" && "bg-foreground text-background hover:bg-foreground hover:text-background")}><X className="h-4 w-4" /></button>
-                        {Object.entries(SLIDE_ICONS).map(([name, Icon]) => (
-                          <button key={name} type="button" role="radio" aria-checked={current.icon === name} aria-label={name} title={name} onClick={() => update("icon", name)}
-                            className={cn("flex aspect-square items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", current.icon === name && "bg-foreground text-background hover:bg-foreground hover:text-background")}><Icon className="h-4 w-4" /></button>
+                  </details>
+                  <details>
+                    <summary className="cursor-pointer border-t pt-3 pb-2 text-sm font-medium">Generar con IA</summary>
+                    <CarouselGenerator campaignId={campaignId === NONE ? undefined : campaignId} brandKitId={brandId} brief={brief} onGenerated={applyGenerated} onNotice={setNotice} />
+                    <div className="mt-4 grid gap-2">
+                      <Button variant="outline" disabled={Boolean(busy) || slides.length >= 20} onClick={() => void slideAction("add")}>{busy === "add" ? "Añadiendo…" : "Añadir diapositiva con IA"}</Button>
+                      <Button variant="outline" disabled={Boolean(busy)} onClick={() => void slideAction("regenerate")}>{busy === "regenerate" ? "Reescribiendo…" : "Reescribir diapositiva con IA"}</Button>
+                      <Button variant="link" className="whitespace-normal" asChild><Link href="/ai-carousel" target="_blank" rel="noopener">Dibujar diapositivas completas (nueva pestaña)</Link></Button>
+                    </div>
+                  </details>
+                  <details>
+                    <summary className="cursor-pointer border-t pt-3 pb-2 text-sm font-medium">Remix desde URL</summary>
+                    <div className="space-y-3">
+                      <Input id="remix-url" aria-label="URL para remix" className="h-9" value={remixUrl} onChange={(event) => setRemixUrl(event.target.value)} placeholder="https://ejemplo.com/articulo" />
+                      <div className="flex items-end gap-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="remix-slides" className="text-xs text-muted-foreground">Diapositivas</Label>
+                          <Input id="remix-slides" className="h-9 w-20" type="number" min={3} max={20} value={remixCount} onChange={(event) => setRemixCount(Number(event.target.value))} />
+                        </div>
+                        <Button variant="outline" className="flex-1" disabled={Boolean(busy) || remixUrl.trim().length < 8} onClick={() => void remix()}>
+                          <Link2 className="h-4 w-4" /> {busy === "remix" ? "Creando remix…" : "Crear remix"}
+                        </Button>
+                      </div>
+                    </div>
+                  </details>
+                  <details>
+                    <summary className="cursor-pointer border-t pt-3 pb-2 text-sm font-medium">Texto de la publicación</summary>
+                    <PanelSection title="Descripción" aside={<span className={cn("text-xs tabular-nums", caption.text.length > CAPTION_LIMIT ? "text-amber-600" : "text-muted-foreground")}>{caption.text.length}/{CAPTION_LIMIT}</span>}>
+                      <Textarea aria-label="Descripción de la publicación" value={caption.text} onChange={(event) => setCaptionText(event.target.value)} rows={4} placeholder="Texto corto que acompaña la publicación…" />
+                      <Input aria-label="Hashtags" className="h-9" value={caption.hashtags.join(" ")} onChange={(event) => setHashtags(event.target.value)} placeholder="#contenido #diseño" />
+                    </PanelSection>
+                  </details>
+                  <div className="space-y-3 border-t pt-3">
+                    <Button variant="outline" className="w-full" aria-expanded={showSocialPreview} onClick={() => setShowSocialPreview(!showSocialPreview)}>Vista previa en redes</Button>
+                    {showSocialPreview ? <CarouselFrame {...previewProps} activeSlide={active} onSlideChange={setActive} /> : null}
+                    <Button variant="link" asChild><Link href="/automations" target="_blank" rel="noopener">Automatizaciones (nueva pestaña)</Link></Button>
+                  </div>
+                </SheetContent>
+              </Sheet>
+              <Sheet open={downloadOpen} onOpenChange={setDownloadOpen}>
+                <SheetTrigger asChild><Button disabled={Boolean(busy)}><Download /> Exportar</Button></SheetTrigger>
+                <SheetContent contentClassName="w-full sm:max-w-sm" className="p-5">
+                  <SheetTitle className="pr-8">Exportar carrusel</SheetTitle>
+                  <Button variant="outline" disabled={Boolean(busy)} onClick={() => void exportCarousel("zip")}><FileArchive /> {busy === "zip" ? "Exportando…" : "Carrusel completo (ZIP)"}</Button>
+                  <Button variant="outline" disabled={Boolean(busy)} onClick={() => void exportCarousel("png")}><ImageIcon /> {busy === "png" ? "Exportando…" : "Solo portada (PNG)"}</Button>
+                </SheetContent>
+              </Sheet>
+            </div>
+          </header>
+
+          <Notice notice={notice} onDismiss={() => setNotice(null)} />
+
+          <SlideLookContext.Provider value={{ surface, decor }}>
+            <div className="grid min-h-0 min-w-0 flex-1 gap-3 lg:grid-cols-[18rem_minmax(0,1fr)]">
+              <WorkspacePanel>
+                <Tabs value={tool} onValueChange={setTool} className="h-full gap-0">
+                  <TabsList aria-label="Herramientas de edición" className="h-auto shrink-0 justify-between rounded-none border-0 border-b bg-transparent p-1.5">
+                    {([
+                      ["templates", "Plantillas", LayoutGrid],
+                      ["text", "Texto", Type],
+                      ["image", "Imagen", ImageIcon],
+                      ["style", "Fondo", Palette],
+                    ] as const).map(([key, label, Icon]) => (
+                      <TabsTrigger key={key} value={key} className="min-w-0 flex-1 flex-col gap-1 px-1 py-2 text-[11px]">
+                        <Icon className="size-4" aria-hidden /> {label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                  <TabsContent value="templates" className="min-h-0 space-y-2 overflow-y-auto p-3">
+                    <LayoutVariantPicker key={current.layout} slide={current} activePrimary={primaryColor} selectedBgStyle={background} onChange={(variant) => update("layoutVariant", variant)} />
+                    <div className="grid auto-cols-[4.75rem] grid-flow-col gap-2 overflow-x-auto p-1 lg:grid-cols-2 lg:grid-flow-row">
+                      {carouselFixture.slides.map((sample) => (
+                        <button key={sample.layout} type="button" aria-pressed={current.layout === sample.layout} onClick={() => update("layout", sample.layout)}
+                          className={cn("min-w-0 rounded-lg border p-1 text-center text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring", current.layout === sample.layout ? "border-primary bg-primary/10" : "border-border hover:bg-muted")}>
+                          <div aria-hidden inert className="aspect-[4/5] overflow-hidden rounded-sm">
+                            <SlideRenderer {...slideProps} slide={sample} platform="instagram" />
+                          </div>
+                          <span className="block py-1">{LAYOUT_LABEL[sample.layout]}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </TabsContent>
+                  <TabsContent value="text" className="min-h-0 space-y-3 overflow-y-auto p-3">
+                    <PanelSection title="Texto de la diapositiva">
+                      <Select value={item ? textField : selectedField.field} onValueChange={(field) => selectElement(field)}>
+                        <SelectTrigger aria-label="Bloque de texto" className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {textFields.map(({ field, label }) => <SelectItem key={field} value={field}>{label}</SelectItem>)}
+                          {listItems?.map((_, index) => <SelectItem key={index} value={String(index)}>Elemento {index + 1}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      {item ? (
+                        <div className="flex gap-2">
+                          <Input aria-label="Viñeta o cifra" className="w-20" value={item.emoji} onChange={(event) => updateListEmoji(itemIndex, event.target.value)} />
+                          <Button variant="ghost" size="icon" aria-label="Eliminar elemento" onClick={() => { removeListItem(itemIndex); setTextField(""); }}><Trash2 /></Button>
+                        </div>
+                      ) : null}
+                      <Textarea ref={textInput} aria-label={item ? "Texto del elemento" : selectedField.label} rows={3}
+                        value={item ? item.text : String(current[selectedField.field] ?? "")}
+                        onChange={(event) => item ? updateListItem(itemIndex, event.target.value) : update(selectedField.field, event.target.value)}
+                        onFocus={() => selectElement(item ? textField : selectedField.field)} />
+                      {selectedText ? (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-1" role="group" aria-label="Tamaño de letra">
+                            <span className="text-xs">Tamaño de letra</span>
+                            <div className="flex items-center gap-1">
+                              <IconAction label="Achicar letra" disabled={fontSize <= 1} onClick={() => changeFontSize(fontSize - 0.5)}><Minus /></IconAction>
+                              <output aria-label="Tamaño de letra en la exportación" className="text-xs tabular-nums">{Math.round(fontSize * 10.8)} px</output>
+                              <IconAction label="Agrandar letra" disabled={fontSize >= 100} onClick={() => changeFontSize(fontSize + 0.5)}><Plus /></IconAction>
+                            </div>
+                          </div>
+                          <Select value={textOverride?.fontFamily ?? "template"} onValueChange={(value) => updateTextOverride({ fontFamily: value === "template" ? undefined : value as CarouselFont })}>
+                            <SelectTrigger aria-label="Fuente del texto" className="w-full"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="template">Fuente de la plantilla</SelectItem>
+                              {Object.entries(fontThemes).map(([id, font]) => <SelectItem key={id} value={id}>{font.label}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                          <Button variant="outline" size="sm" disabled={!textOverride?.frame} onClick={() => updateTextOverride({ frame: undefined })}>Restablecer posición</Button>
+                        </div>
+                      ) : null}
+                      {listItems ? <Button variant="ghost" size="sm" onClick={() => { addListItem(); setTextField(String(listItems.length)); }}><Plus /> Añadir elemento</Button> : null}
+                    </PanelSection>
+                    <details className="space-y-3 rounded-lg border p-2">
+                      <summary className="cursor-pointer text-xs">Tamaño e icono</summary>
+                      <Select value={current.titleSize ?? "regular"} onValueChange={(value) => update("titleSize", value)}>
+                        <SelectTrigger aria-label="Tamaño del título" className="h-9"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="compact">Compacto</SelectItem>
+                          <SelectItem value="regular">Regular</SelectItem>
+                          <SelectItem value="large">Grande</SelectItem>
+                          <SelectItem value="display">Enorme</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <div role="group" aria-label="Icono de la diapositiva" className="grid grid-cols-8 gap-1">
+                        {Object.entries({ "": X, ...SLIDE_ICONS }).map(([name, Icon]) => (
+                          <button key={name} type="button" aria-pressed={selectedIcon === name} aria-label={name || "Sin icono"} title={name || "Sin icono"} onClick={() => update("icon", name)}
+                            className={cn("grid aspect-square place-items-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring", selectedIcon === name && "bg-accent text-foreground")}><Icon className="size-4" /></button>
                         ))}
                       </div>
                     </details>
-                  </PanelSection>
-
-                  <PanelSection title="Estilo del carrusel">
-                    <div className="grid grid-cols-[3fr_2fr] gap-2">
+                  </TabsContent>
+                  <TabsContent value="image" className="min-h-0 space-y-4 overflow-y-auto p-3">
+                    <PanelSection title="Imágenes añadidas">
+                      {current.addedImages?.length ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {current.addedImages.map((image, index) => (
+                            <Button key={image.id} size="sm" variant={selectedImage?.id === image.id ? "secondary" : "outline"} aria-pressed={selectedImage?.id === image.id}
+                              onClick={() => selectElement(`image:${image.id}`)}>Imagen {index + 1}</Button>
+                          ))}
+                          {selectedImage ? <Button size="sm" variant="ghost" onClick={() => setSelection(null)}><Plus /> Añadir otra imagen</Button> : null}
+                        </div>
+                      ) : null}
+                      <CarouselImagePanel key={`added:${current.id}:${selectedImage?.id ?? "new"}`} imageUrl={selectedImage?.url} campaignId={campaignId === NONE ? undefined : campaignId}
+                        suggestion={current.imagePrompt ?? current.title ?? ""} color={accentColor ?? theme} onApply={applyAddedImage} />
+                      {selectedImage ? (
+                        <Button variant="outline" size="sm" onClick={() => replaceCurrent({
+                          ...current, addedImages: current.addedImages?.map((image) => image.id === selectedImage.id ? { ...image, frame: DEFAULT_IMAGE_FRAME } : image),
+                        })}>Restablecer posición</Button>
+                      ) : null}
+                    </PanelSection>
+                    {slideUsesPhoto(current) ? <details className="space-y-2 border-t pt-3">
+                      <summary className="cursor-pointer text-sm">Imagen de la plantilla</summary>
+                      <CarouselImagePanel key={current.id} imageUrl={current.imageUrl} campaignId={campaignId === NONE ? undefined : campaignId} suggestion={current.imagePrompt ?? current.title ?? ""} color={accentColor ?? theme} onApply={applyImage} />
+                    </details> : null}
+                  </TabsContent>
+                  <TabsContent value="style" className="min-h-0 overflow-y-auto p-3">
+                    <PanelSection title="Estilo del carrusel">
+                    <div className="space-y-3">
                       <div className="space-y-1.5">
                         <Label className="text-xs text-muted-foreground">Fondo base</Label>
                         <div role="radiogroup" aria-label="Fondo base" className="grid grid-cols-4 rounded-lg border border-border p-0.5">
@@ -657,7 +671,7 @@ export default function CarouselPage() {
                         {(Object.keys(colorThemes) as CarouselTheme[]).map((key) => (
                           <Swatch key={key} color={colorThemes[key].primary} label={THEME_LABEL[key]} selected={!customColor && (themeTouched || !brandColor) && theme === key} onClick={() => { setTheme(key); setCustomColor(undefined); setThemeTouched(true); }} />
                         ))}
-                        <label title="Color personalizado" className={cn("relative flex h-7 w-7 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-black/10 transition-transform hover:scale-110", customColor && "ring-2 ring-foreground ring-offset-2 ring-offset-background")} style={{ background: customColor ?? "conic-gradient(from 0deg, #f43f5e, #f59e0b, #84cc16, #06b6d4, #6366f1, #d946ef, #f43f5e)" }}>
+                        <label title="Color personalizado" className={cn("relative flex h-7 w-7 cursor-pointer items-center justify-center overflow-hidden rounded-full focus-within:outline-2 focus-within:outline-ring border border-black/10 transition-transform hover:scale-110", customColor && "ring-2 ring-foreground ring-offset-2 ring-offset-background")} style={{ background: customColor ?? "conic-gradient(from 0deg, #f43f5e, #f59e0b, #84cc16, #06b6d4, #6366f1, #d946ef, #f43f5e)" }}>
                           <span className="sr-only">Color personalizado</span>
                           <input type="color" aria-label="Color personalizado" className="absolute inset-0 cursor-pointer opacity-0" value={customColor ?? "#2f7d40"} onChange={(event) => { setCustomColor(event.target.value); setThemeTouched(true); }} />
                         </label>
@@ -696,24 +710,56 @@ export default function CarouselPage() {
                       </div>
                     </div>
                   </PanelSection>
+                  </TabsContent>
+                </Tabs>
+              </WorkspacePanel>
 
-                  <PanelSection title="Caption" aside={<span className={cn("text-xs tabular-nums", caption.text.length > CAPTION_LIMIT ? "text-amber-600" : "text-muted-foreground")}>{caption.text.length}/{CAPTION_LIMIT}</span>}>
-                    <Textarea aria-label="Caption" value={caption.text} onChange={(event) => setCaptionText(event.target.value)} rows={4} placeholder="Texto corto que acompaña la publicación…" />
-                    <Input aria-label="Hashtags" className="h-9" value={caption.hashtags.join(" ")} onChange={(event) => setHashtags(event.target.value)} placeholder="#contenido #diseño" />
-                  </PanelSection>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="outline" size="sm" title="Exporta solo la portada como imagen." disabled={busy === "png"} onClick={() => void exportCarousel("png")}>
-                      <ImageIcon className="h-4 w-4" /> {busy === "png" ? "…" : "Portada"}
-                    </Button>
-                    <Button variant="outline" size="sm" title="Exporta todas las slides y el caption en un ZIP." disabled={busy === "zip"} onClick={() => void exportCarousel("zip")}>
-                      <FileArchive className="h-4 w-4" /> {busy === "zip" ? "…" : "Todo (ZIP)"}
-                    </Button>
+              <section aria-label="Lienzo de carrusel" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-muted/40">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-card px-3 py-2 sm:px-4">
+                  <p className="min-w-0 truncate text-sm font-medium">{LAYOUT_LABEL[current.layout]} <span className="font-normal text-muted-foreground">· {active + 1}/{slides.length}</span></p>
+                  <Select value={platform} onValueChange={(value) => setPlatform(value as CarouselPlatform)}>
+                    <SelectTrigger aria-label="Formato de publicación" className="h-8 w-auto shrink-0"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="instagram">Instagram · 4:5</SelectItem><SelectItem value="tiktok">TikTok · 9:16</SelectItem></SelectContent>
+                  </Select>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto lg:[container-type:size]">
+                  <div className="flex min-h-full justify-center p-4 sm:p-6">
+                    <CarouselCanvas key={current.id} slide={current} selected={selectedElement} onSelect={selectElement} onEdit={selectCanvasText}
+                      onCommit={replaceCurrent} onDeleteImage={deleteAddedImage} onMeasureFont={setMeasuredFontSize}
+                      className={cn("relative my-auto w-full overflow-hidden rounded-sm shadow-lg ring-1 ring-black/10 focus-visible:outline-2 focus-visible:outline-ring", aspect,
+                        platform === "tiktok" ? "max-w-[22rem] lg:max-w-[clamp(12rem,calc((100cqh-3rem)*0.5625),24rem)]" : "max-w-[30rem] lg:max-w-[clamp(14rem,calc((100cqh-3rem)*0.8),32rem)]")}>
+                      {(slide) => <SlideRenderer {...slideProps} slide={slide} index={active} total={slides.length} />}
+                    </CarouselCanvas>
                   </div>
                 </div>
-              </div>
-            </WorkspacePanel>
-          </div>
+                <div className="shrink-0 border-t bg-card px-3 pb-2 sm:px-4">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 py-1.5">
+                    <h2 className="text-xs font-medium">Diapositivas</h2>
+                    <div className="flex items-center gap-0.5" role="group" aria-label="Acciones de la diapositiva">
+                      <IconAction label="Mover antes" onClick={() => move(-1)} disabled={!active}><ArrowLeft /></IconAction>
+                      <IconAction label="Mover después" onClick={() => move(1)} disabled={active === slides.length - 1}><ArrowRight /></IconAction>
+                      <IconAction label="Duplicar diapositiva" onClick={duplicate} disabled={slides.length >= 20}><Copy /></IconAction>
+                      <IconAction label="Eliminar diapositiva" onClick={remove} disabled={slides.length < 2} danger><Trash2 /></IconAction>
+                      <IconAction label="Añadir diapositiva" onClick={create} disabled={slides.length >= 20}><Plus /></IconAction>
+                    </div>
+                  </div>
+                  <div className="relative flex items-start gap-2 overflow-x-auto p-1.5" role="group" aria-label="Miniaturas de diapositivas">
+                    {slides.map((slide, index) => (
+                      <button key={slide.id} ref={active === index ? activeThumbnail : undefined} type="button" aria-current={active === index ? "true" : undefined}
+                        aria-label={`Diapositiva ${index + 1}, ${LAYOUT_LABEL[slide.layout]}`} onClick={() => { setActive(index); setTextField(""); setSelection(null); }}
+                        className={cn("shrink-0 rounded-md border p-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring", active === index ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-muted")}>
+                        <div aria-hidden inert className={cn("h-14 overflow-hidden rounded-sm", aspect)}>
+                          <SlideRenderer {...slideProps} slide={slide} index={index} total={slides.length} />
+                        </div>
+                        <span className="block pt-0.5">{index + 1}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            </div>
+          </SlideLookContext.Provider>
+          <CarouselExportSheet {...previewProps} />
         </main>
       </div>
     </div>

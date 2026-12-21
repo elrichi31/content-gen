@@ -8,6 +8,7 @@ if (existsSync(workspaceEnv)) process.loadEnvFile(workspaceEnv);
 process.env.STORAGE_ROOT ??= fileURLToPath(new URL("../../storage", import.meta.url));
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["127.0.0.1", "::1"],
   transpilePackages: ["@content-gen/canvas-engine", "@content-gen/domain"],
   // El proxy de auth pasa por TODAS las rutas (login obligatorio en toda la app), y Next
   // clona/buferiza el body de cada request para que el proxy pueda leerlo: por default
